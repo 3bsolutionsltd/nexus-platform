@@ -1,5 +1,24 @@
 ﻿# Nexus Platform Next-Session Hand-off
 
+## Current Session Status (2026-10-15)
+
+The latest discussion separates product development from production deployment:
+
+- Local development and integration testing should continue to use Docker Compose with disposable PostgreSQL state and the pinned Canon `1.3.0` release.
+- Shared development and QA are recommended for Azure Container Apps with ACR because they provide a lower-operations, lower-cost managed environment for container, ingress, Key Vault, PostgreSQL, and external-provider integration testing.
+- AKS plus ACR remains the recommended production target, but it is not approved or provisioned. A small AKS environment should be used later for Kubernetes-specific validation: two replicas, Workload Identity, network policies, rolling deployment, worker isolation, and distributed failure exercises.
+- No Azure subscription, region, resource group, target environment, network model, registry, managed database, Key Vault, or ingress has been approved or provisioned in this workspace.
+- The current production-readiness blocker is managed-environment access and target-platform selection, not an identified local runtime defect.
+
+### Current Evidence Position
+
+- Local image and Compose evidence is complete, including healthy `/health` and `/ready`, hardened container settings, migrations `001` through `019`, and live Compose-network PostgreSQL validation `23/23`.
+- Runtime, AMIS, release, contract, and high-severity dependency checks have passed in the latest clean evidence set; the exact command output should be re-run in a new session before extending the evidence record.
+- CycloneDX SBOM generation is complete with 31 components. Authenticated container scanning, signed artifacts, and artifact retention remain open because Docker Scout authentication has not been completed.
+- Local authorization-provider, token-revocation lease, webhook replay, encrypted inbound webhook, queue-recovery, and sector-worker evidence remains local or in-process evidence. It does not establish managed provider availability, distributed monitoring, failover, or production deployment readiness.
+
+The historical verification notes below are retained for traceability. This section and the roadmap's current next-slice section govern continuation decisions.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.
@@ -21,7 +40,7 @@ Use `.github/prompts/continue-nexus-readiness.prompt.md` to start the next focus
 
 The prompt is an entry point, not a second source of truth. Capability status and work order remain owned by `docs/production-readiness-roadmap.md`; this document records the verified current state and the next recommended continuation.
 
-Before resuming runtime implementation after the current Canon expansion, complete `../nexus-canon/07-meta-layer/canon-release-readiness-checklist.md`. That gate covers the source coverage matrix, promoted standards, 11-engine taxonomy, Canon release decision, runtime pin update, and readiness-document synchronization. Do not claim compatibility with the expanded Canon until the approved release is published and the runtime pin is updated.
+The Canon `1.3.0` release gate is complete and the runtime pin is verified. For any future Canon expansion, repeat the Canon release-readiness checklist before changing the runtime pin or claiming compatibility with that release.
 
 ## Verified Commands
 
@@ -196,6 +215,10 @@ Latest SBOM and container-scan verification: `npm run release:sbom` emitted vali
 
 ## Resume Prompt
 
-Continue in `C:\Users\DELL\nexus-platform`. Start with the next unchecked deployment/evidence work in `docs/production-readiness-roadmap.md`: exercise the approved published Canon assignment provider in a deployed environment and define distributed token-revocation ownership, failover, and retention without claiming distributed deployment readiness. Preserve the Canon/runtime boundary, add focused tests for each behavior change, and run the full validation commands before closing the task.
+Continue in `C:\Users\DELL\nexus-platform` using `.github/prompts/continue-nexus-readiness.prompt.md`.
+
+For local work, select the first unchecked capability with a concrete implementation and validation path. Do not repeat already completed local hardening solely because managed deployment is unavailable. For shared development, prepare an explicitly non-production Azure Container Apps + ACR path only after the subscription, region, budget, environment, and secret/networking decisions are supplied. For Kubernetes-specific or production-readiness work, prepare or validate the AKS + ACR target only after that target is explicitly approved and Azure access exists.
+
+The first deployment-blocked work remains external authorization-provider evidence, distributed token-revocation lease monitoring and failover, managed secret/key storage, distributed queue/event delivery, managed worker sandboxing, and target-cluster deployment evidence. Do not claim those capabilities from local tests. Preserve the Canon/runtime boundary, add focused tests for each behavior change, and run the full validation commands before closing any implementation task.
 
 

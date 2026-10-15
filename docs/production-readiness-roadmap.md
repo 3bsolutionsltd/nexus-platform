@@ -6,6 +6,13 @@ This document describes what remains before the entire Nexus platform, rather th
 
 The Canon is the contract and governance source of truth. `nexus-platform` is the executable runtime. The current runtime is a validated first vertical slice, not the complete platform.
 
+## Current Environment Strategy (2026-10-15)
+
+- Use Docker Compose with disposable PostgreSQL state and pinned Canon `1.3.0` for daily development and local integration testing.
+- Use Azure Container Apps with ACR as the preferred lower-operations shared development and QA target, subject to explicit Azure subscription, region, budget, environment, networking, and secret-management decisions.
+- Retain AKS with ACR as the recommended production target and use a small AKS environment later for Kubernetes-specific validation, including two replicas, Workload Identity, network policies, rolling deployment, worker isolation, and distributed failure exercises.
+- No Azure target has been approved or provisioned. Managed deployment, external-provider operations, distributed monitoring/failover, and production evidence remain deployment-blocked.
+
 ## Execution Workflow
 
 Use the project customization files for repeatable continuation work:
