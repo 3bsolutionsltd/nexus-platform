@@ -1,0 +1,201 @@
+﻿# Nexus Platform Next-Session Hand-off
+
+## Repository Boundary
+
+Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.
+
+Use `C:\Users\DELL\nexus-canon` for contracts, schemas, worker manifests, governance rules, and Canon validation. The runtime should consume a pinned Canon release before deployment.
+Do not implement the complete platform inside the Canon repository. The Canon describes the system; the runtime implements it.
+
+## Current Runtime
+
+The current implementation is the Digital Registrar first vertical slice.
+
+Implemented:
+
+- Agent Runtime process-isolated module workers with configurable V8 heap limits, caller-context isolation, and timeout termination; managed container sandbox isolation remains open.
+
+## Continuation Workflow
+
+Use `.github/prompts/continue-nexus-readiness.prompt.md` to start the next focused readiness increment. It invokes `.github/skills/nexus-production-readiness/SKILL.md`, which owns the repeatable procedure for selecting the next unchecked roadmap item, preserving the Canon/runtime boundary, adding focused tests, validating migrations, running release checks, and updating this handoff plus the roadmap.
+
+The prompt is an entry point, not a second source of truth. Capability status and work order remain owned by `docs/production-readiness-roadmap.md`; this document records the verified current state and the next recommended continuation.
+
+Before resuming runtime implementation after the current Canon expansion, complete `../nexus-canon/07-meta-layer/canon-release-readiness-checklist.md`. That gate covers the source coverage matrix, promoted standards, 11-engine taxonomy, Canon release decision, runtime pin update, and readiness-document synchronization. Do not claim compatibility with the expanded Canon until the approved release is published and the runtime pin is updated.
+
+## Verified Commands
+
+Run from `C:\Users\DELL\nexus-platform`:
+
+```powershell
+npm run check
+npm run db:migrate
+npm test
+npm run test:postgres
+npm run verify:container
+npm run verify:kubernetes
+npm run certify:amis
+npm run release:check
+npm audit --audit-level=high
+```
+
+Current validation evidence: runtime syntax checks and 179 runtime tests pass. The focused Knowledge vector-provider suite passes 22 tests, including authenticated vector-index health success and fail-closed upstream failure; focused authorization/provider coverage passes 42 tests. AMIS certification, Compose hardening, Kubernetes profile validation, contract/release validation, high-severity dependency audit, and all 23 PostgreSQL adapter tests pass after migrations `001` through `019` in the Docker Compose network. No migration was required for the vector-index health boundary; migration `019` provides the durable Communication webhook replay store.
+
+Current workstation verification against published Canon `1.3.0`: `npm run check`, `npm test` (179 passing), `npm run test:postgres` (23 tests skipped without `DATABASE_URL`; the live Compose-network run passes 23/23), `npm run verify:container`, `npm run verify:kubernetes`, `npm run certify:amis`, `npm run release:check`, and `npm audit --audit-level=high` pass. Migrations `001` through `019` apply successfully. The next readiness slice remains external authorization-provider deployment evidence plus distributed token-revocation lease monitoring and failover evidence.
+
+The latest assignment-provider input-boundary verification rejects malformed, empty, and whitespace-only tenant, principal type, subject, role, and institution context as `CONTRACT_INVALID` before transport. Focused authorization coverage passes 46 tests and the full runtime suite passes 141 tests; PostgreSQL passes 22 tests after migrations `001` through `018`, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. This is local fail-closed input validation only; external provider deployment, monitoring, failover, and distributed role-governance operations remain open.
+
+
+The current verified result is 107 runtime tests passing. The remote vector-index provider validates tenant/principal-scoped search requests, configured query embedding dimensions, candidate shape, stable document identity, and candidate embedding dimensions before local ranking. PostgreSQL Knowledge retrieval requests a bounded remote candidate window configured by `NEXUS_KNOWLEDGE_VECTOR_INDEX_OVERFETCH` (default 2, maximum 10), then reapplies tenant/ACL filtering and local ranking. Production OIDC provider wiring is covered for issuer, audience, JWKS URL, fail-closed configuration, provider outage handling, bounded JWKS cooldown/cache refresh settings, live signing-key rotation refresh, expiry-aware PostgreSQL token revocation, bounded in-process retention scheduling, default registrar readiness/shutdown lifecycle, and the authenticated `POST /v1/identity/token-revocations` administration route with `nexus:token-revocation:admin`; distributed revocation lifecycle and ownership, external authorization-provider evidence, managed vector-database provisioning, concrete ANN implementation, production model operations, live target-cluster deployment, and managed worker sandbox evidence remain open.
+
+The latest PostgreSQL verification is 21 adapter tests passing in a freshly built app image against the running Compose database after migrations `001` through `018`, including the transaction-scoped token-revocation retention lease, audited expiry-aware token revocation and identity-provider composition, Communication shared circuit state, pre-pool rejection of invalid Knowledge vector-index over-fetch configuration, environment-backed HTTP embedding-provider composition, and production rejection of the deterministic Knowledge embedding fallback. The runtime suite passes 114 tests, including the authenticated revocation administration route, bounded retention scheduler lifecycle and overlap protection, registrar revocation-store readiness/shutdown wiring, and bounded force-kill cleanup for a non-cooperative Agent Runtime child process after timeout. Migration `018` adds the audited revocation columns. Run PostgreSQL tests from the Compose network because this workstation's host PostgreSQL service owns port `5432`; the app's internal database URL is `postgres://nexus:nexus@postgres:5432/nexus`. For a separately managed PostgreSQL instance, enter its full connection URL through a hidden PowerShell prompt for the current session:
+
+Docker Desktop `desktop-linux` now has verified local Compose evidence: the Canon-backed app and PostgreSQL services start healthy, `/health` and `/ready` return 200, the app image builds successfully, and the app container enforces a read-only root, dropped capabilities, no-new-privileges, bounded PID/memory/CPU resources, and a read-only Canon mount. Runtime and release checks now require Canon release `1.3.0` when pinned, and production requires the pin explicitly. Managed worker sandbox isolation and managed-service deployment remain open.
+
+```powershell
+$databaseUrl = Read-Host 'Enter the full DATABASE_URL' -AsSecureString
+$env:DATABASE_URL = [System.Net.NetworkCredential]::new('', $databaseUrl).Password
+npm run test:postgres
+```
+
+Do not commit credentials. Do not use the file store for multiple production instances.
+
+## Production Configuration
+
+The latest PostgreSQL verification is 21 adapter tests passing in a freshly built app image after migrations `017_create_nexus_token_revocations.sql` and `018_add_nexus_token_revocation_audit.sql`. The `PostgresTokenRevocationStore` provides expiry-aware lookup, bounded `FOR UPDATE SKIP LOCKED` cleanup, a transaction-scoped advisory retention lease, required administrator/reason metadata, and identity-provider composition; the default production registrar owns readiness and shutdown wiring. The authenticated external administration route requires `nexus:token-revocation:admin` and records the verified administrator subject and reason; deployed distributed retention monitoring, failover, and managed deployment remain open. The PostgreSQL Knowledge store now composes the environment-backed HTTP embedding provider when `NEXUS_KNOWLEDGE_EMBEDDING_ENDPOINT` is configured; production without an explicit endpoint/provider still fails closed. Managed model operations, vector-database provisioning, and scalable ANN deployment remain open.
+
+The latest distributed retention verification adds `PostgresTokenRevocationStore.withRetentionLease`, using a transaction-scoped PostgreSQL advisory lock to prevent concurrent runtime instances from performing the same cleanup batch. A contending instance skips cleanup and the lock releases with the transaction. This is a database lease boundary, not deployed multi-instance evidence; lease monitoring, failover operations, external authorization-provider evidence, and managed deployment remain open.
+
+The latest lease observability verification adds an injectable scheduler callback for skipped distributed ownership. The callback fires without invoking direct cleanup and the scheduler returns zero for the skipped batch. Focused authorization coverage passes 17 tests and the full runtime suite passes 109 tests; deployed metrics, monitoring, failover exercises, and external authorization-provider evidence remain open.
+
+The latest registrar observability verification forwards `onRevocationCleanupLeaseSkipped` into the default retention scheduler factory. The focused registrar lifecycle test verifies the exact callback wiring; readiness and shutdown behavior remain unchanged. This is composition wiring only, not deployed monitoring or failover evidence.
+
+The latest retention observability hardening contains exceptions raised by `onRevocationCleanupLeaseSkipped`, reports them through the scheduler's `onError` boundary, and preserves a zero result for the skipped batch without direct purge execution. Focused authorization coverage passes 18 tests, the full runtime suite passes 110 tests, and the Compose-network PostgreSQL suite passes 21 tests. This remains local/runtime evidence; deployed lease metrics, monitoring, failover exercises, and external authorization-provider evidence remain open.
+
+The latest retention metrics verification wires default server composition to the existing Prometheus-compatible metrics registry and increments `nexus_token_revocation_retention_lease_skips_total` when a distributed lease is contended. Focused authorization coverage passes 19 tests and the full runtime suite passes 111 tests; PostgreSQL remains at 21 tests with no migration. This is a local scrapeable signal, not deployed monitoring or failover evidence.
+
+The latest retention failure-metrics verification also wires scheduler errors to `nexus_token_revocation_retention_cleanup_errors_total` through the default server metrics registry. Focused authorization coverage passes 20 tests and the full runtime suite passes 112 tests; PostgreSQL remains at 21 tests with no migration. This is local error counting only, not deployed alerting, failover, or managed retention evidence.
+
+The latest retention completion-metrics verification reports successful deleted-row volume as `nexus_token_revocation_retention_deleted_total`, while containing completion callback failures through the scheduler error boundary. Focused authorization coverage passes 21 tests and the full runtime suite passes 113 tests; PostgreSQL remains at 21 tests with no migration. This is local cleanup telemetry only, not deployed dashboards, alerting, failover, or managed retention evidence.
+
+The latest revocation input verification validates optional `expires_at` values at the authenticated administration boundary and rejects malformed date-time input before the revocation store can mutate state. The focused HTTP suite passes 19 tests; the full runtime suite passes 113 tests; PostgreSQL remains at 21 tests. This is local contract enforcement only and does not establish external authorization-provider evidence, distributed ownership, deployed monitoring/failover, or managed retention.
+
+The latest authorization-boundary verification contains exceptions from an injected authorization registry and maps them to the existing `AUTHORIZATION_REGISTRY_DENIED` production denial. Focused authorization coverage passes 22 tests and the full runtime suite passes 114 tests; PostgreSQL remains at 21 tests with no migration. This is a local fail-closed boundary, not evidence of an available external provider, deployed monitoring, failover, or managed authorization-registry operations.
+
+The latest error-vocabulary verification adds the runtime operational error codes to the Canon error payload schema and centralizes Canon-required `trace_id`, `timestamp`, and `escalation_required` metadata for HTTP errors. Malformed JSON now returns `INVALID_REQUEST` while preserving the caller-supplied trace ID. Focused HTTP coverage passes 19 tests, the full runtime suite passes 114 tests, the Compose-network PostgreSQL suite passes 21 tests, contract validation, AMIS certification, release validation, and dependency audit pass, and no migration was required. The PostgreSQL revocation-store close path now waits for asynchronous schema verification before ending its pool, fixing the live retention-lease test race.
+
+The latest live revocation-provider verification serves a real RS256 JWKS key locally, verifies issuer, audience, signature, and `kid` through the production identity-provider path, and rejects the verified token through the `jti` revocation boundary. Focused authorization coverage passes 23 tests, the full runtime suite passes 115 tests, the fresh-image Compose-network PostgreSQL suite passes 21 tests, AMIS certification and release validation pass, and the high-severity dependency audit reports no vulnerabilities. This is local provider-contract evidence only; external authorization service operations, deployed retention monitoring, and distributed failover remain open.
+
+The latest revocation permission-boundary verification accepts the canonical global `nexus:token-revocation:admin` permission for both a human administrator and an additional Digital Worker administrator, while an authenticated principal without that permission remains denied. Focused HTTP coverage passes 19 tests and the full runtime suite passes 115 tests; no migration or policy change was required. Canon now defines and validates the initial role-to-permission catalog. Runtime authorization still consumes explicit verified permissions, so role-claim resolution and its fail-closed contract remain open.
+
+The latest role-resolution verification loads the pinned Canon `1.3.0` authorization catalog and resolves verified `nexus_roles` only after principal-type, scope, and trusted assignment checks. Derived permissions are unioned with explicit verified permissions, while unknown roles, missing assignments, principal mismatches, scope violations, and unassigned global Digital Worker authority fail closed. Focused authorization coverage passes 30 tests and the full runtime suite passes 122 tests; syntax checks, AMIS certification, Compose hardening, Kubernetes profile validation, release validation, and high-severity audit pass. The local PostgreSQL command skipped all 21 tests because no PostgreSQL service was available in that shell; prior fresh-image PostgreSQL evidence remains valid. The external assignment-provider adapter is now implemented and separately tested; deployed role-governance evidence remains open.
+
+The latest institution-owner verification accepts tenant-only assignments and institution-specific assignments only when the verified `institution_id` claim matches. Cross-institution, missing-context, and unverified institution-header cases fail closed. Focused authorization coverage passes 34 tests. The full runtime suite previously passed 125/125; after the final regression test it reached 126 tests with one intermittent unrelated child-process failure, and that isolated test passed on rerun. Syntax checks, AMIS certification, Compose hardening, Kubernetes profile validation, release validation, and high-severity audit pass. The local PostgreSQL command skipped all 21 tests because no PostgreSQL service was available in this shell. External assignment-provider operations remain open only at the deployed availability, monitoring, and failover level.
+
+The latest assignment-provider verification validates Canon `1.3.0` responses, bounded provider execution, tenant/institution matching, duplicate detection, and fail-closed handling for provider outage, timeout, malformed response, unsupported release, and contract violations. Focused authorization/provider coverage passes 41 tests and the full runtime suite passes 133 tests. Registrar integration confirms the assignment provider resolves roles while the existing authorization registry continues to govern dispatch ownership. No migration was required. This is local adapter evidence, not deployed external-provider or distributed role-governance evidence.
+
+The latest Knowledge vector-index composition verification makes `PostgresKnowledgeStore` select the environment-configured HTTP vector-index provider when no explicit index is supplied, while preserving explicit injection precedence and forwarding the external API-key resolver and transport boundaries. The Knowledge vector-provider suite passes 20 tests; Docker-network validation applied migrations `001` through `018` and passed all 22 PostgreSQL adapter tests, including the live composition test. No migration was required for this slice. Managed vector-database provisioning, concrete ANN deployment, and scalable retrieval remain open.
+
+The latest production dispatch verification serves a real RS256 JWT from a live local HTTP JWKS endpoint, verifies it through the production identity provider, and authorizes it through registrar dispatch with tenant, worker, and human-owner governance. Focused authorization/provider coverage passes 42 tests and the full runtime suite passes 134 tests; AMIS certification, release validation, and PostgreSQL validation through migration `018` pass. External provider deployment, distributed retention monitoring/failover, and managed deployment remain open. The high-severity dependency audit did not return a usable result in this environment.
+
+The latest vector-index health verification adds an authenticated, timeout-bounded `healthCheck()` to the environment-backed HTTP vector-index provider. It returns configured dimension metadata and fails closed when the upstream responds with an error. Focused Knowledge vector-provider coverage passes 22 tests and the full runtime suite passes 136 tests; PostgreSQL passes 22 tests, AMIS certification and release validation pass, and the high-severity dependency audit reports 0 vulnerabilities. This remains local provider evidence; managed vector-database indexing and scalable ANN deployment remain open.
+
+The latest vector-index health-resilience verification makes the authenticated HTTP vector-index `healthCheck()` retry transient upstream statuses and transport failures within the configured bounded attempt and delay policy before failing closed. Focused Knowledge vector-provider coverage passes 25 tests and the full runtime suite passes 144 tests on a clean rerun; PostgreSQL passes 22 tests after migrations `001` through `018`, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. This is local provider readiness resilience only; managed vector-database indexing, production model operations, and scalable ANN deployment remain open.
+
+The latest vector-index health-contract verification accepts optional upstream dimension metadata, returns it when no local dimension is configured, and rejects invalid or conflicting metadata while preserving bodyless successful health responses. Focused Knowledge vector-provider coverage passes 26 tests; the aggregate runtime suite records 147/148 passing because the existing timing-sensitive Agent Runtime child-process test timed out at 5 seconds. No migration was required, and PostgreSQL remains unavailable locally with all 22 tests skipped. Managed vector-database indexing, production model operations, and scalable ANN deployment remain open.
+
+The latest embedding model-contract verification makes the environment-backed HTTP embedding provider reject invalid or conflicting optional model metadata while preserving compatibility with responses that omit it. Focused Knowledge vector-provider coverage passes 27 tests. No migration was required; the last trustworthy aggregate runtime evidence remains 147/148 with the known Agent Runtime child-process timeout, and PostgreSQL remains unavailable locally with all 22 tests skipped. Managed model operations, vector-database indexing, and scalable ANN deployment remain open.
+
+The latest vector candidate identity verification deduplicates defined stable document IDs after tenant and principal filtering and before local ranking, while preserving compatibility with legacy in-memory fixtures without IDs. Remote HTTP candidates still require non-empty stable IDs. Focused Knowledge vector-provider coverage passes 28 tests. No migration was required; the last trustworthy aggregate runtime evidence remains 147/148 with the known Agent Runtime child-process timeout, and PostgreSQL remains unavailable locally with all 22 tests skipped. Managed vector-database indexing and scalable ANN deployment remain open.
+
+The latest vector candidate ACL-contract verification rejects empty or non-string `allowedPrincipals` entries from the remote HTTP vector index before tenant/principal filtering and ranking. Focused Knowledge vector-provider coverage passes 29 tests; the full runtime suite passes 151/152, with the existing Agent Runtime child-process test timing out after 5 seconds. PostgreSQL skips all 22 tests because no local service is available; AMIS certification, Canon release validation, and high-severity dependency audit pass with 0 vulnerabilities. No migration was required. Managed vector-database indexing and scalable ANN deployment remain open.
+
+The latest vector result-bound verification makes the remote HTTP vector-index provider reject responses containing more candidates than the requested limit before local ranking. Focused Knowledge vector-provider coverage passes 30 tests; syntax checks and the full runtime suite pass 153/153. PostgreSQL remains unavailable locally and skips all 22 tests; AMIS certification, Canon release validation, and high-severity dependency audit pass with 0 vulnerabilities. No migration was required. This is a local bounded-response safeguard only; managed vector-database indexing and scalable ANN deployment remain open.
+
+The latest vector ranking-integrity verification makes cosine similarity reject non-finite values in injected or in-memory query and candidate embeddings before producing a ranking score. Focused Knowledge vector-provider coverage passes 31 tests; syntax checks and the full runtime suite pass 154/154. PostgreSQL remains unavailable locally and skips all 22 tests; AMIS certification, Canon release validation, and high-severity dependency audit pass with 0 vulnerabilities. No migration was required. This is local fail-closed retrieval integrity only; managed vector-database indexing and scalable ANN deployment remain open.
+
+The latest retention failure-recovery verification adds focused coverage proving that a distributed token-revocation lease-provider failure is surfaced without leaving the scheduler overlap guard stuck; a later run can acquire the lease and complete cleanup. Focused authorization coverage passes 47 tests and the full runtime suite passes 145 tests; syntax checks, AMIS certification, Canon release validation, and high-severity dependency audit pass. The local PostgreSQL command skipped its 22 tests because no PostgreSQL service was available in this shell; prior Docker-network `22/22` evidence remains unchanged. This remains local scheduler recovery evidence; distributed lease monitoring, failover exercises, external authorization-provider deployment, and managed retention remain open.
+
+The latest Communication webhook replay verification requires a tenant-scoped provider `event_id` and claims each authenticated event once in the server's injected in-memory replay store. Duplicate events return `replayed: true` without a second delivery reconciliation, while the same event ID remains independent across tenants. Focused HTTP coverage passes 20 tests and the full runtime suite passes 145 tests; syntax checks, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. PostgreSQL skipped all 22 tests because no service was available in this shell; prior Docker-network evidence remains unchanged. Durable replay storage, secret-manager integration, and distributed event delivery remain open.
+
+The latest Communication webhook secret-boundary verification adds an injected asynchronous per-channel secret resolver while retaining the static local map fallback. Focused HTTP coverage passes 22 tests; the aggregate runtime suite records 145/147 passing because the existing timing-sensitive Agent Runtime worker-thread and child-process tests each timed out at 5 seconds on rerun. Syntax checks, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. PostgreSQL skipped all 22 tests because no service was available in this shell; prior Docker-network evidence remains unchanged. This is a resolver boundary only; managed secret storage, rotation, durable replay protection, and distributed event delivery remain open.
+
+The latest Communication durable replay-store verification adds an injectable PostgreSQL replay store that atomically claims `(tenant_id, event_id)` pairs through migration `019`, while preserving the in-memory server default. Focused HTTP coverage passes 23 tests; the full runtime suite passes 154/154, syntax checks, AMIS certification, Canon release validation, and high-severity dependency audit pass with 0 vulnerabilities. The PostgreSQL suite contains 23 tests, including the replay-store test, but all 23 are skipped because no local service is available; migration `019` is not live-verified in this shell. Managed secret storage/rotation and distributed event delivery remain open.
+
+The latest Integration AES-GCM verification adds `createAesGcmWebhookDecryptor` to adapt the existing AES-256-GCM transport to authenticated inbound webhooks. Focused HTTP coverage passes 1/1 for successful decryption and tamper rejection before persistence; the full runtime suite passes 179/179, and no migration was required. This is concrete local encrypted-payload evidence only; managed key storage/rotation, distributed queue ownership, webhook delivery, and deployment operations remain open.
+
+The latest Integration inbound decryptor verification verifies the HMAC over the exact raw webhook body before invoking an optional injected decryptor, then parses the decrypted JSON for invocation recording. Focused HTTP coverage passes 23 tests; the aggregate runtime suite records 145/147 passing because the existing timing-sensitive Agent Runtime worker-thread and child-process tests each timed out at 5 seconds. Syntax checks, AMIS certification, Canon release validation, and high-severity dependency audit pass. PostgreSQL skipped all 22 tests because no service was available in this shell; prior Docker-network `22/22` evidence remains unchanged, and no migration was required. This is an authenticated local decryptor boundary only; managed key storage, concrete encryption, encrypted-payload lifecycle, queue recovery, webhook dispatch, and distributed operations remain open.
+
+The latest readiness-composition verification wires the optional vector-index provider health probe into `/ready`; a healthy provider permits `200`, while a failed provider produces `503` after embedding-provider checks. Focused e2e coverage passes 20 tests, Knowledge vector-provider coverage passes 22 tests, PostgreSQL passes 22 tests after migrations `001` through `018`, and AMIS certification passes. No migration was required. The post-edit aggregate runtime run contains 137 tests but remains non-clean because existing timing-sensitive Communication rate-limit and isolated child-process tests intermittently time out; the rate-limit check passes in isolation. Managed vector-database indexing, scalable ANN retrieval, distributed provider failover, and deployment evidence remain open.
+
+The latest assignment-provider concurrency verification adds overlapping authorization coverage and confirms request-specific tenant, subject, and request IDs remain isolated. Focused authorization coverage passes 43 tests and the full runtime suite passes 138 tests; PostgreSQL passes 22 tests after migrations `001` through `018`, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. External provider deployment, authorization monitoring, failover, and distributed role-governance operations remain open.
+
+The latest assignment-provider burst verification exercises 32 simultaneous authorization calls and confirms each receives its own tenant-scoped assignment. Focused authorization coverage passes 44 tests and the full runtime suite passes 139 tests; PostgreSQL passes 22 tests after migrations `001` through `018`, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. This remains bounded local load evidence, not production capacity or deployed provider evidence.
+
+The latest assignment-provider failure-recovery verification injects a provider outage, confirms fail-closed `PROVIDER_UNAVAILABLE` behavior, and then confirms a subsequent valid authorization succeeds. Focused authorization coverage passes 45 tests and the full runtime suite passes 140 tests; PostgreSQL passes 22 tests after migrations `001` through `018`, AMIS certification, Canon release validation, and high-severity dependency audit pass, with no migration required. This remains local adapter recovery evidence, not deployed provider resilience or distributed failover evidence.
+
+Production requires:
+
+- `NODE_ENV=production`
+- `DATABASE_URL`
+- `NEXUS_OIDC_ISSUER`
+- `NEXUS_OIDC_AUDIENCE`
+- `NEXUS_OIDC_JWKS_URL`
+- `NEXUS_OIDC_JWKS_COOLDOWN_MS` and `NEXUS_OIDC_JWKS_CACHE_MAX_AGE_MS` optionally bound remote JWKS refresh behavior; defaults are 30 seconds and 10 minutes.
+- `NEXUS_CANON_PATH` or the default sibling Canon path
+- `NEXUS_CANON_RELEASE` pinned to the mounted Canon Digital Registrar manifest version; required when `NODE_ENV=production`
+- `NEXUS_KNOWLEDGE_EMBEDDING_ENDPOINT`, `NEXUS_KNOWLEDGE_EMBEDDING_MODEL`, and `NEXUS_KNOWLEDGE_EMBEDDING_DIMENSIONS` configure the environment-backed HTTP embedding provider; insecure HTTP is local-development only, and API keys must come from an external resolver.
+- `NEXUS_KNOWLEDGE_VECTOR_INDEX_ENDPOINT`, `NEXUS_KNOWLEDGE_VECTOR_INDEX_DIMENSIONS`, `NEXUS_KNOWLEDGE_VECTOR_INDEX_TIMEOUT_MS`, `NEXUS_KNOWLEDGE_VECTOR_INDEX_MAX_ATTEMPTS`, `NEXUS_KNOWLEDGE_VECTOR_INDEX_RETRY_DELAY_MS`, and `NEXUS_KNOWLEDGE_VECTOR_INDEX_MAX_RETRY_DELAY_MS` configure the HTTP vector-index provider; insecure HTTP is local-development only, and API keys must come from an external resolver.
+- `NEXUS_KNOWLEDGE_VECTOR_INDEX_OVERFETCH` configures the PostgreSQL Knowledge store's remote candidate over-fetch factor; it defaults to `2` and accepts values from `1` through `10`.
+- `NEXUS_CAPACITY_SCHEDULING=true` to enable distributed worker leases
+- `NEXUS_INSTANCE_ID` when capacity scheduling is enabled
+
+Protected production requests require `Authorization: Bearer <JWT>`.
+
+## Current Important Files
+- `src/identity-provider.js`: environment-backed local and production OIDC verification with injectable JWKS and JWT verification boundaries.
+- `src/authorization.js`: verified-claim authorization context, Canon role resolution, and fail-closed registry boundary.
+- `docs/authorization-role-claims.md`: runtime role-claim, assignment, scope, and Digital Worker authority contract.
+- `test/authorization.test.js`: production OIDC provider-contract, role-resolution, and tenant/worker authorization tests.
+- `src/task-queue.js`: tenant-scoped memory/PostgreSQL durable queue stores used by Integration processing.
+- `src/webhook-auth.js`: shared raw-body HMAC verification for Communication and Integration webhooks.
+- `test/e2e.test.js`: HTTP behavior and optional embedding-provider readiness tests.
+- `test/engines.test.js`: shared engine behavior tests.
+- `test/execution-store.test.js`: memory-store tests.
+- `test/postgres-store.test.js`: live PostgreSQL adapter tests, including Knowledge embedding-dimension rejection.
+- `scripts/validate-contract.js`: Canon OpenAPI and JSON Schema contract validation.
+- `docs/production-readiness-roadmap.md`: complete remaining work and application catalog.
+- `docs/operations-runbook.md`: operational procedures.
+- `../nexus-canon/04-blueprint/schemas/core-engines-openapi.yaml`: Canon API contract.
+
+Latest Integration webhook dependency-failure verification: injected secret-resolver and authenticated payload-decryptor exceptions now return generic `503 INTEGRATION_UNAVAILABLE` responses without exposing provider error details or persisting an invocation. Focused HTTP tests pass 2/2 and the full runtime suite passes 177/177; `npm run check`, AMIS certification, Canon release validation, and the high-severity dependency audit pass (0 vulnerabilities). The PostgreSQL suite has 23 tests, all skipped because no database connection is configured in this environment. No migration was required. Managed secret storage, concrete encrypted-payload lifecycle, distributed queue ownership, and deployment evidence remain open.
+
+Latest Docker Compose deployment verification: Docker Desktop `4.93.0` with Engine `29.8.1` and Compose `5.5.1` built `nexus-platform:0.1.0`, started the Canon-backed application and PostgreSQL services, applied migrations, and returned `200` from `/health` and `/ready`. The Compose hardening profile passed, and all 23 PostgreSQL adapter tests passed in a disposable Node `20-alpine` container attached to the Compose network. This is local image and Compose evidence only; managed deployment, target-cluster startup, ingress/TLS, secret management, network policy, scaling, and failover remain open.
+
+Latest Communication webhook persistence verification: the existing `PostgresCommunicationWebhookReplayStore` and migration `019_create_nexus_communication_webhook_events.sql` were applied through Docker Compose, and the live PostgreSQL suite passed 23/23 tests, including atomic duplicate-claim rejection, tenant isolation, and input validation. This completes local durable replay-claim evidence only; secret management and distributed event delivery remain open.
+
+Latest SBOM and container-scan verification: `npm run release:sbom` emitted valid CycloneDX 1.5 metadata for `nexus-platform` `0.1.0` with 31 components. `docker scout cves nexus-platform:0.1.0` reached the local image but exited because Docker authentication is required. This establishes local SBOM-generation evidence only; authenticated container scanning, signed artifacts, artifact retention, and managed deployment remain open.
+
+## Next Recommended Work Order
+- Agriculture, Faith, SME, and Transport now have local in-process execution and certification; the combined local four-sector slice is complete, while managed worker sandboxing, distributed dispatch, and deployment evidence remain open.
+- Integration queue recovery, replay-safe webhook dispatch, local stale-claim recovery, inbound webhook failure recovery, generic handling of injected secret/decryptor provider failures, and authenticated envelope validation now have focused coverage; continue adding locally verifiable persistence and security tests while distributed ownership, queue monitoring, managed key storage, and encrypted inbound payload infrastructure remain open.
+- Add locally verifiable contract, provider authorization, concurrency, load, failure-injection, and security tests; defer deployment smoke tests until a target environment exists.
+- Authenticate Docker Scout or provide another approved scanner, capture container findings, and add signed-artifact and retention workflow evidence; managed deployment remains separate.
+- When infrastructure is available, connect the Knowledge vector-index boundary to a managed vector database with concrete ANN deployment evidence.
+- Exercise the assignment provider and Kubernetes in deployed environments for external authorization, distributed revocation, and managed worker sandbox evidence.
+
+## Working Rules
+
+- Read the relevant Canon contract before implementing a runtime feature.
+- Make contract changes in `nexus-canon`, validate them, then update the runtime.
+- Keep runtime changes in `nexus-platform`.
+- Add a focused test with every behavior change.
+- Run the narrow validation immediately after each edit, then run the full suite.
+- Do not claim the entire platform is production-ready while only the Digital Registrar slice is implemented.
+- Avoid committing secrets, generated local data, or ad hoc production configuration.
+
+## Resume Prompt
+
+Continue in `C:\Users\DELL\nexus-platform`. Start with the next unchecked deployment/evidence work in `docs/production-readiness-roadmap.md`: exercise the approved published Canon assignment provider in a deployed environment and define distributed token-revocation ownership, failover, and retention without claiming distributed deployment readiness. Preserve the Canon/runtime boundary, add focused tests for each behavior change, and run the full validation commands before closing the task.
+
+

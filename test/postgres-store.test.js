@@ -1,0 +1,576 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import test from 'node:test';
+import { PostgresExecutionStore } from '../src/execution-store.js';
+import { PostgresCapacityRegistry } from '../src/capacity-registry.js';
+import { PostgresCommunicationCircuitBreaker } from '../src/communication-circuit-breaker.js';
+import { PostgresCommunicationHistoryStore, PostgresCommunicationRateLimiter, PostgresCommunicationWebhookReplayStore } from '../src/communication-store.js';
+import { PostgresIntegrationCircuitStore, PostgresIntegrationInvocationStore } from '../src/integration-store.js';
+import { IntegrationFabric } from '../src/integration-fabric.js';
+import { PostgresKnowledgeStore } from '../src/knowledge-store.js';
+import { PostgresTokenRevocationStore } from '../src/revocation-store.js';
+import { createIdentityProvider } from '../src/identity-provider.js';
+import { PostgresTaskQueueStore } from '../src/task-queue.js';
+import { PostgresWorkflowTimerStore } from '../src/workflow-timer-store.js';
+
+const connectionString = process.env.DATABASE_URL;
+
+test('postgres token revocation store persists active revocations and ignores expired ones', { skip: !connectionString }, async () => {
+  const store = new PostgresTokenRevocationStore(connectionString);
+  const tokenId = `token-${crypto.randomUUID()}`;
+  const secondExpiredTokenId = `token-${crypto.randomUUID()}`;
+  const activeTokenId = `token-${crypto.randomUUID()}`;
+
+  try {
+    assert.equal(await store.isRevoked(tokenId), false);
+    await store.revoke({ tokenId, expiresAt: '2026-01-02T00:00:00.000Z', revokedBy: 'admin-001', reason: 'credential compromise' });
+    await store.revoke({ tokenId: secondExpiredTokenId, expiresAt: '2026-01-01T00:00:00.000Z', revokedBy: 'admin-001', reason: 'credential compromise' });
+    await store.revoke({ tokenId: activeTokenId, expiresAt: '2026-01-03T00:00:00.000Z', revokedBy: 'admin-002', reason: 'access review' });
+    assert.equal(await store.isRevoked(tokenId, new Date('2026-01-01T00:00:00.000Z')), true);
+    assert.equal(await store.isRevoked(tokenId, new Date('2026-01-03T00:00:00.000Z')), false);
+    assert.equal(await store.purgeExpired({ before: new Date('2026-01-02T00:00:00.000Z'), limit: 1 }), 1);
+    assert.equal(await store.purgeExpired({ before: new Date('2026-01-02T00:00:00.000Z') }), 1);
+    assert.equal(await store.isRevoked(activeTokenId, new Date('2026-01-02T00:00:00.000Z')), true);
+    await assert.rejects(() => store.purgeExpired({ limit: 0 }), /limit must be an integer/);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres token revocation store backs the identity provider revocation boundary', { skip: !connectionString }, async () => {
+  const store = new PostgresTokenRevocationStore(connectionString);
+  const tokenId = `token-${crypto.randomUUID()}`;
+  const provider = createIdentityProvider({
+    env: {
+      NODE_ENV: 'production',
+      NEXUS_OIDC_ISSUER: 'https://issuer.example.test',
+      NEXUS_OIDC_AUDIENCE: 'nexus-api',
+      NEXUS_OIDC_JWKS_URL: 'https://issuer.example.test/.well-known/jwks.json'
+    },
+    createRemoteJWKSetImpl: () => ({ keySet: true }),
+    jwtVerifyImpl: async () => ({ payload: { sub: 'worker-001', jti: tokenId } }),
+    isTokenRevoked: ({ claims }) => store.isRevoked(claims.jti)
+  });
+
+  try {
+    await assert.rejects(() => store.revoke({ tokenId }), /revokedBy must be a non-empty string/);
+    await store.revoke({ tokenId, revokedBy: 'admin-001', reason: 'manual security revocation' });
+    await assert.rejects(() => provider.verify('signed-token'), /Authentication failed/);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres token revocation retention uses one transaction-scoped lease across stores', { skip: !connectionString }, async () => {
+  const first = new PostgresTokenRevocationStore(connectionString);
+  const second = new PostgresTokenRevocationStore(connectionString);
+  let releaseFirstLease;
+  let firstLeaseEntered;
+  const firstLeaseReady = new Promise(resolve => { firstLeaseEntered = resolve; });
+
+  try {
+    const firstLease = first.withRetentionLease(async purgeExpired => {
+      firstLeaseEntered();
+      await new Promise(resolve => { releaseFirstLease = resolve; });
+      return purgeExpired({ before: new Date('2026-01-02T00:00:00.000Z'), limit: 1 });
+    });
+    await firstLeaseReady;
+    assert.equal(await second.withRetentionLease(async () => 99), null);
+    releaseFirstLease();
+    assert.equal(await firstLease, 0);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('postgres execution store persists and scopes idempotency records', { skip: !connectionString }, async () => {
+  const store = new PostgresExecutionStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const first = {
+    execution_id: `EXE-${crypto.randomUUID()}`,
+    tenant_id: `TNT-${suffix}`,
+    idempotency_key: `integration-${suffix}`,
+    state: 'completed'
+  };
+  const duplicate = { ...first, execution_id: `EXE-${crypto.randomUUID()}` };
+
+  try {
+    assert.deepEqual(await store.save(first), first);
+    assert.deepEqual(await store.findByIdempotencyKey(first.tenant_id, first.idempotency_key), first);
+    assert.deepEqual(await store.save(duplicate), first);
+    assert.deepEqual(await store.get(first.execution_id), first);
+    assert.equal(await store.findByIdempotencyKey(`TNT-${'Z'.repeat(8)}`, first.idempotency_key), null);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres task queue claims, requeues, and acknowledges tenant work', { skip: !connectionString }, async () => {
+  const store = new PostgresTaskQueueStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const task = { task_id: `TASK-${suffix}`, worker_id: 'worker-1', payload: { value: 1 } };
+
+  try {
+    assert.deepEqual(await store.enqueue({ tenantId, task }), task);
+    assert.deepEqual(await store.dequeue({ tenantId }), task);
+    assert.equal(await store.requeue({ tenantId, taskId: task.task_id }), true);
+    assert.deepEqual(await store.dequeue({ tenantId }), task);
+    assert.equal(await store.acknowledge({ tenantId, taskId: task.task_id }), true);
+    assert.equal(await store.dequeue({ tenantId }), null);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres workflow timer store claims due timers and supports cancellation', { skip: !connectionString }, async () => {
+  const store = new PostgresWorkflowTimerStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const timer = { tenantId, timerId: `TIMER-${suffix}`, dueAt: '2026-01-02T00:00:00.000Z', payload: { event: 'approve' } };
+
+  try {
+    const scheduled = await store.schedule(timer);
+    assert.equal(scheduled.status, 'pending');
+    assert.deepEqual((await store.claimDue({ tenantId, now: new Date('2026-01-03T00:00:00.000Z') })).payload, timer.payload);
+    assert.equal(await store.acknowledge({ tenantId, timerId: timer.timerId }), true);
+    assert.equal(await store.cancel({ tenantId, timerId: timer.timerId }), false);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres capacity registry leases the least-utilized worker by tenant', { skip: !connectionString }, async () => {
+  const registry = new PostgresCapacityRegistry(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const first = { tenantId, instanceId: `INSTANCE-1-${suffix}`, workerId: 'worker-b', capacity: 2, active: 1, heartbeatAt: '2026-01-01T00:00:00.000Z' };
+  const second = { tenantId, instanceId: `INSTANCE-2-${suffix}`, workerId: 'worker-a', capacity: 4 };
+
+  try {
+    await registry.register(first);
+    await registry.register(second);
+    const lease = await registry.acquire({ tenantId });
+    assert.equal(lease.workerId, second.workerId);
+    assert.equal(lease.active, 1);
+    assert.equal(await registry.heartbeat({ ...second, heartbeatAt: '2026-01-02T00:00:00.000Z' }), true);
+    assert.equal(await registry.release(second), true);
+    assert.equal(await registry.recoverStale({ tenantId, before: '2026-01-02T00:00:00.000Z' }), 1);
+    assert.equal((await registry.list({ tenantId })).find(worker => worker.workerId === first.workerId).active, 0);
+    assert.equal((await registry.list({ tenantId: `TNT-${'Z'.repeat(8)}` })).length, 0);
+  } finally {
+    await registry.close();
+  }
+});
+
+test('postgres communication history persists statuses and isolates tenants', { skip: !connectionString }, async () => {
+  const store = new PostgresCommunicationHistoryStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const delivered = {
+    messageId: `MSG-${suffix}-1`,
+    tenantId,
+    recipientId: 'USER-1',
+    channel: 'sms',
+    status: 'delivered',
+    message: 'Welcome'
+  };
+  const failed = {
+    messageId: `MSG-${suffix}-2`,
+    tenantId,
+    recipientId: 'USER-2',
+    channel: 'sms',
+    status: 'dead_letter',
+    failure: 'PROVIDER_UNAVAILABLE',
+    message: 'Retry later'
+  };
+
+  try {
+    assert.deepEqual(await store.append(delivered), delivered);
+    assert.deepEqual(await store.append(failed), failed);
+    assert.deepEqual(await store.list({ tenantId }), [delivered, failed]);
+    assert.deepEqual(await store.list({ tenantId: `TNT-${'Z'.repeat(8)}` }), []);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres communication delivery reconciliation is tenant-scoped', { skip: !connectionString }, async () => {
+  const store = new PostgresCommunicationHistoryStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const message = {
+    messageId: `MSG-${suffix}-reconcile`,
+    tenantId,
+    recipientId: 'USER-1',
+    channel: 'sms',
+    status: 'delivered',
+    result: { provider_id: 'PROVIDER-1' },
+    message: 'Reconcile me'
+  };
+
+  try {
+    await store.append(message);
+    assert.equal(await store.reconcileDelivery({
+      tenantId: `TNT-${suffix}-OTHER`,
+      messageId: message.messageId,
+      status: 'failed',
+      providerReference: 'PROVIDER-1',
+      reconciledAt: '2026-01-02T03:04:05.000Z'
+    }), null);
+    const reconciled = await store.reconcileDelivery({
+      tenantId,
+      messageId: message.messageId,
+      status: 'failed',
+      providerReference: 'PROVIDER-1',
+      reconciledAt: '2026-01-02T03:04:05.000Z'
+    });
+    assert.equal(reconciled.status, 'failed');
+    assert.equal(reconciled.providerReference, 'PROVIDER-1');
+    assert.equal((await store.list({ tenantId }))[0].status, 'failed');
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres communication rate limiter shares atomic windows and isolates tenants and channels', { skip: !connectionString }, async () => {
+  const first = new PostgresCommunicationRateLimiter(connectionString);
+  const second = new PostgresCommunicationRateLimiter(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const now = Date.parse('2026-01-01T00:00:00.000Z');
+
+  try {
+    assert.equal(await first.consume({ tenantId, channel: 'sms', now, max: 1, windowMs: 60_000 }), true);
+    assert.equal(await second.consume({ tenantId, channel: 'sms', now, max: 1, windowMs: 60_000 }), false);
+    assert.equal(await second.consume({ tenantId: `TNT-${suffix}-OTHER`, channel: 'sms', now, max: 1, windowMs: 60_000 }), true);
+    assert.equal(await second.consume({ tenantId, channel: 'email', now, max: 1, windowMs: 60_000 }), true);
+    assert.equal(await second.consume({ tenantId, channel: 'sms', now: now + 60_000, max: 1, windowMs: 60_000 }), true);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('postgres communication webhook replay claims are atomic and tenant-scoped', { skip: !connectionString }, async () => {
+  const store = new PostgresCommunicationWebhookReplayStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+
+  try {
+    assert.equal(await store.claim({ tenantId, eventId: 'EVENT-1' }), true);
+    assert.equal(await store.claim({ tenantId, eventId: 'EVENT-1' }), false);
+    assert.equal(await store.claim({ tenantId: `TNT-${suffix}-OTHER`, eventId: 'EVENT-1' }), true);
+    await assert.rejects(() => store.claim({ tenantId, eventId: '' }), /non-empty strings/);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres communication circuit state shares open and half-open probe decisions', { skip: !connectionString }, async () => {
+  const first = new PostgresCommunicationCircuitBreaker({ connectionString, failureThreshold: 1, openMs: 100 });
+  const second = new PostgresCommunicationCircuitBreaker({ connectionString, failureThreshold: 1, openMs: 100 });
+  const channel = `sms-${crypto.randomUUID()}`;
+  const now = Date.parse('2026-01-01T00:00:00.000Z');
+
+  try {
+    await first.recordFailure(channel, now);
+    assert.equal(await second.allow(channel, now + 50), false);
+    assert.equal(await first.allow(channel, now + 101), true);
+    assert.equal(await second.allow(channel, now + 101), false);
+    await first.recordSuccess(channel);
+    assert.equal(await second.allow(channel, now + 101), true);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('postgres knowledge store persists indexed versions and enforces tenant and principal access', { skip: !connectionString }, async () => {
+  const embeddings = new Map([
+    ['Academic policy\nPrerequisites require twelve credits.', [1, 0]],
+    ['Academic policy\nPrerequisites require fifteen credits.', [0, 1]],
+    ['fifteen credits', [0, 1]],
+    ['mismatched query', [1, 0, 0]]
+  ]);
+  const store = new PostgresKnowledgeStore(connectionString, {
+    embeddingProvider: value => embeddings.get(value) || [1, 0],
+    expectedEmbeddingDimensions: 2
+  });
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const otherTenantId = `TNT-${suffix}-OTHER`;
+  const firstVersion = {
+    tenantId,
+    documentId: `academic-policy-${suffix}`,
+    version: 1,
+    title: 'Academic policy',
+    content: 'Prerequisites require twelve credits.',
+    allowedPrincipals: ['WRK-REGISTRAR']
+  };
+  const secondVersion = { ...firstVersion, version: 2, content: 'Prerequisites require fifteen credits.' };
+
+  try {
+    assert.deepEqual(await store.addDocument(firstVersion), firstVersion);
+    assert.deepEqual(await store.addDocument(secondVersion), secondVersion);
+    await assert.rejects(() => store.addDocument(secondVersion), /duplicate key/);
+    assert.deepEqual(await store.getDocument({ tenantId, documentId: firstVersion.documentId, principalId: 'WRK-REGISTRAR' }), secondVersion);
+    assert.equal(await store.getDocument({ tenantId, documentId: firstVersion.documentId, principalId: 'WRK-OTHER' }), null);
+    assert.equal(await store.getDocument({ tenantId: otherTenantId, documentId: firstVersion.documentId, principalId: 'WRK-REGISTRAR' }), null);
+    assert.equal((await store.search({ tenantId, query: 'fifteen credits', principalId: 'WRK-REGISTRAR' }))[0].document.version, 2);
+    assert.deepEqual(await store.search({ tenantId, query: 'fifteen credits', principalId: 'WRK-OTHER' }), []);
+    const context = await store.retrieveContext({ tenantId, query: 'fifteen credits', principalId: 'WRK-REGISTRAR', maxCharacters: 40 });
+    assert.equal(context.passages[0].version, 2);
+    assert.ok(context.context.length <= 40);
+    assert.deepEqual((await store.retrieveContext({ tenantId, query: 'fifteen credits', principalId: 'WRK-OTHER' })).passages, []);
+    assert.equal((await store.searchVector({ tenantId, query: 'fifteen credits', principalId: 'WRK-REGISTRAR' }))[0].document.version, 2);
+    assert.deepEqual(await store.searchVector({ tenantId, query: 'fifteen credits', principalId: 'WRK-OTHER' }), []);
+    await assert.rejects(
+      () => store.searchVector({ tenantId, query: 'mismatched query', principalId: 'WRK-REGISTRAR' }),
+      /expected 2/
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres integration history persists delivery failures and isolates tenants', { skip: !connectionString }, async () => {
+  const store = new PostgresIntegrationInvocationStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const delivered = {
+    invocationId: `INT-${suffix}-1`,
+    tenantId,
+    adapterId: 'registry',
+    status: 'delivered',
+    result: { accepted: true }
+  };
+  const failed = {
+    invocationId: `INT-${suffix}-2`,
+    tenantId,
+    adapterId: 'registry',
+    status: 'dead_letter',
+    failure: 'ADAPTER_UNAVAILABLE'
+  };
+
+  try {
+    assert.deepEqual(await store.append(delivered), delivered);
+    assert.deepEqual(await store.append(failed), failed);
+    assert.deepEqual(await store.list({ tenantId }), [delivered, failed]);
+    assert.deepEqual(await store.list({ tenantId: `TNT-${'Z'.repeat(8)}` }), []);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres integration invocation reconciliation is tenant-scoped', { skip: !connectionString }, async () => {
+  const store = new PostgresIntegrationInvocationStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const invocation = {
+    invocationId: `INT-${suffix}-reconcile`,
+    tenantId,
+    adapterId: 'registry',
+    status: 'delivered',
+    result: { accepted: true }
+  };
+
+  try {
+    await store.append(invocation);
+    assert.equal(await store.reconcileInvocation({
+      tenantId: `TNT-${suffix}-OTHER`,
+      invocationId: invocation.invocationId,
+      status: 'failed',
+      providerReference: 'PROVIDER-1',
+      reconciledAt: '2026-01-02T03:04:05.000Z'
+    }), null);
+    const reconciled = await store.reconcileInvocation({
+      tenantId,
+      invocationId: invocation.invocationId,
+      status: 'failed',
+      providerReference: 'PROVIDER-1',
+      reconciledAt: '2026-01-02T03:04:05.000Z'
+    });
+    assert.equal(reconciled.status, 'failed');
+    assert.equal(reconciled.providerReference, 'PROVIDER-1');
+    assert.equal((await store.list({ tenantId }))[0].status, 'failed');
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres integration queue claims tenant work and persists its invocation outcome', { skip: !connectionString }, async () => {
+  const invocationStore = new PostgresIntegrationInvocationStore(connectionString);
+  const queueStore = new PostgresTaskQueueStore(connectionString);
+  const fabric = new IntegrationFabric({ invocationStore, queueStore });
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  fabric.registerAdapter('registry', async envelope => ({ accepted: envelope.payload.accepted }));
+
+  try {
+    const queued = await fabric.enqueue({ tenantId, adapterId: 'registry', payload: { accepted: true } });
+    assert.equal(await fabric.processNext({ tenantId: `TNT-${'Z'.repeat(8)}` }), null);
+    const invocation = await fabric.processNext({ tenantId });
+    assert.equal(invocation.invocationId, queued.task_id);
+    assert.equal((await fabric.listInvocations({ tenantId }))[0].status, 'delivered');
+    assert.equal(await fabric.processNext({ tenantId }), null);
+  } finally {
+    await fabric.close();
+  }
+});
+
+test('postgres integration circuit state is shared across fabric instances', { skip: !connectionString }, async () => {
+  const first = new PostgresIntegrationCircuitStore(connectionString);
+  const second = new PostgresIntegrationCircuitStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const adapterId = `registry-${suffix}`;
+  const now = Date.parse('2026-01-01T00:00:00.000Z');
+
+  try {
+    await first.recordFailure({ adapterId, now, failureThreshold: 1 });
+    assert.deepEqual(await second.get({ adapterId }), { failures: 1, openedAt: now });
+    assert.deepEqual(await second.get({ adapterId: `other-${adapterId}` }), { failures: 0, openedAt: null });
+    await second.recordSuccess({ adapterId });
+    assert.deepEqual(await first.get({ adapterId }), { failures: 0, openedAt: null });
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test('postgres integration webhook events are replay-safe and tenant-scoped', { skip: !connectionString }, async () => {
+  const store = new PostgresIntegrationInvocationStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const first = {
+    invocationId: `INT-${suffix}-webhook-1`,
+    tenantId,
+    adapterId: 'registry',
+    eventId: 'EVENT-1',
+    status: 'pending',
+    payload: { value: 'first' }
+  };
+  const replay = { ...first, invocationId: `INT-${suffix}-webhook-2`, payload: { value: 'replay' } };
+  const otherTenant = { ...first, invocationId: `INT-${suffix}-webhook-3`, tenantId: `TNT-${suffix}-OTHER` };
+
+  try {
+    assert.deepEqual(await store.appendWebhook(first), first);
+    assert.deepEqual(await store.appendWebhook(replay), first);
+    assert.deepEqual(await store.appendWebhook(otherTenant), otherTenant);
+    assert.equal((await store.list({ tenantId })).length, 1);
+    assert.equal((await store.list({ tenantId: otherTenant.tenantId })).length, 1);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres knowledge store delegates vector retrieval to an injected index', { skip: !connectionString }, async () => {
+  const calls = [];
+  const store = new PostgresKnowledgeStore(connectionString, {
+    embeddingProvider: value => value === 'policy' ? [1, 0] : [1, 0],
+    expectedEmbeddingDimensions: 2,
+    env: { NEXUS_KNOWLEDGE_VECTOR_INDEX_OVERFETCH: '3' },
+    vectorIndex: {
+      search: async request => {
+        calls.push(request);
+        return [
+          { document: { tenantId: 'other-tenant', documentId: 'foreign', allowedPrincipals: [] }, embedding: [1, 0] },
+          { document: { tenantId: request.tenantId, documentId: 'restricted', allowedPrincipals: ['other-worker'] }, embedding: [1, 0] },
+          { document: { tenantId: request.tenantId, documentId: 'indexed', allowedPrincipals: [] }, embedding: [1, 0] }
+        ];
+      }
+    }
+  });
+
+  try {
+    const results = await store.searchVector({ tenantId: 'tenant-a', query: 'policy', principalId: 'worker-a', limit: 1 });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].queryEmbedding, [1, 0]);
+    assert.equal(calls[0].limit, 3);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].document.documentId, 'indexed');
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres knowledge store rejects an unbounded vector index over-fetch factor before opening a pool', { skip: !connectionString }, () => {
+  assert.throws(
+    () => new PostgresKnowledgeStore(connectionString, { vectorIndexOverfetch: 0 }),
+    /vectorIndexOverfetch must be an integer between 1 and 10/
+  );
+  assert.throws(
+    () => new PostgresKnowledgeStore(connectionString, { vectorIndexOverfetch: 11 }),
+    /vectorIndexOverfetch must be an integer between 1 and 10/
+  );
+});
+
+test('postgres knowledge store rejects deterministic embeddings in production before opening a pool', { skip: !connectionString }, () => {
+  assert.throws(
+    () => new PostgresKnowledgeStore(connectionString, { env: { NODE_ENV: 'production' } }),
+    /production Knowledge stores require an explicit embeddingProvider/
+  );
+});
+
+test('postgres knowledge store selects the configured HTTP embedding provider in production', { skip: !connectionString }, async () => {
+  const requests = [];
+  const store = new PostgresKnowledgeStore(connectionString, {
+    env: {
+      NODE_ENV: 'production',
+      NEXUS_KNOWLEDGE_EMBEDDING_ENDPOINT: 'http://embeddings.example.test/v1/embeddings',
+      NEXUS_KNOWLEDGE_EMBEDDING_ALLOW_INSECURE_HTTP: 'true',
+      NEXUS_KNOWLEDGE_EMBEDDING_DIMENSIONS: '2'
+    },
+    fetchImpl: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: true, status: 200, json: async () => ({ embedding: [1, 0] }) };
+    }
+  });
+
+  try {
+    assert.deepEqual(await store.searchVector({ tenantId: 'tenant-a', query: 'policy', principalId: 'worker-a' }), []);
+    assert.deepEqual(requests, [{ input: 'policy' }]);
+  } finally {
+    await store.close();
+  }
+});
+
+test('postgres knowledge store composes the configured HTTP vector index in production', { skip: !connectionString }, async () => {
+  const requests = [];
+  const store = new PostgresKnowledgeStore(connectionString, {
+    env: {
+      NODE_ENV: 'production',
+      NEXUS_KNOWLEDGE_EMBEDDING_ENDPOINT: 'http://embeddings.example.test/v1/embeddings',
+      NEXUS_KNOWLEDGE_EMBEDDING_ALLOW_INSECURE_HTTP: 'true',
+      NEXUS_KNOWLEDGE_EMBEDDING_DIMENSIONS: '2',
+      NEXUS_KNOWLEDGE_VECTOR_INDEX_ENDPOINT: 'http://vectors.example.test/query',
+      NEXUS_KNOWLEDGE_VECTOR_INDEX_ALLOW_INSECURE_HTTP: 'true',
+      NEXUS_KNOWLEDGE_VECTOR_INDEX_DIMENSIONS: '2'
+    },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, body: JSON.parse(options.body) });
+      if (url.includes('embeddings')) {
+        return { ok: true, status: 200, json: async () => ({ embedding: [1, 0] }) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: [{ document: { tenantId: 'tenant-a', documentId: 'indexed', allowedPrincipals: [] }, embedding: [1, 0] }] })
+      };
+    }
+  });
+
+  try {
+    const results = await store.searchVector({ tenantId: 'tenant-a', query: 'policy', principalId: 'worker-a', limit: 1 });
+    assert.equal(results[0].document.documentId, 'indexed');
+    assert.deepEqual(requests[1].body, {
+      tenant_id: 'tenant-a',
+      principal_id: 'worker-a',
+      query_embedding: [1, 0],
+      limit: 2
+    });
+  } finally {
+    await store.close();
+  }
+});

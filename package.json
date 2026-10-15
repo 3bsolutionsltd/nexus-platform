@@ -1,0 +1,36 @@
+{
+  "name": "nexus-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "3B Nexus runtime reference implementation",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "db:migrate": "node scripts/migrate.js",
+    "certify:amis": "node scripts/certify-amis.js",
+    "certify:agronomy": "node scripts/certify-agronomy.js",
+    "certify:pastoral": "node scripts/certify-pastoral.js",
+    "certify:inventory": "node scripts/certify-inventory.js",
+    "certify:fleet": "node scripts/certify-fleet.js",
+    "validate:contract": "node scripts/validate-contract.js",
+    "release:check": "node scripts/release-check.js",
+    "release:sbom": "npm sbom --sbom-format=cyclonedx --sbom-type=application --package-lock-only",
+    "test": "node --test test/e2e.test.js test/execution-store.test.js test/authorization.test.js test/engines.test.js test/knowledge-vector.test.js test/sector-workers.test.js",
+    "test:postgres": "node --test test/postgres-store.test.js",
+    "verify:container": "node scripts/verify-compose-hardening.js",
+    "verify:kubernetes": "node scripts/verify-kubernetes-manifest.js",
+    "check": "node --check src/agent-runtime.js && node --check src/analytics-engine.js && node --check src/authorization-assignment-provider.js && node --check src/authorization.js && node --check src/canon-release.js && node --check src/capacity-registry.js && node --check src/communication-circuit-breaker.js && node --check src/communication-engine.js && node --check src/communication-store.js && node --check src/communication-webhook.js && node --check src/integration-fabric.js && node --check src/integration-store.js && node --check src/integration-transport.js && node --check src/integration-webhook.js && node --check src/knowledge-engine.js && node --check src/knowledge-retrieval.js && node --check src/knowledge-store.js && node --check src/knowledge-vector.js && node --check src/memory-engine.js && node --check src/memory-store.js && node --check src/metrics.js && node --check src/orchestration-engine.js && node --check src/registrar.js && node --check src/revocation-store.js && node --check src/sector-workers.js && node --check src/server.js && node --check src/task-queue.js && node --check src/webhook-auth.js && node --check src/workflow-engine.js && node --check src/workflow-store.js && node --check src/workflow-timer-store.js && node --check test/authorization.test.js && node --check test/e2e.test.js && node --check test/engines.test.js && node --check test/knowledge-vector.test.js && node --check test/postgres-store.test.js && node --check test/sector-workers.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "jose": "^6.2.12",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "^13.0.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  }
+}

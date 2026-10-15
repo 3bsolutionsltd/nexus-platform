@@ -1,0 +1,10 @@
+node_modules
+npm-debug.log
+data
+test
+docs
+.git
+.github
+.env
+.env.*
+!.env.example
