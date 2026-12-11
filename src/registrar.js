@@ -83,6 +83,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
   let capacityReady;
   let heartbeatTimer;
   const capacityRegistrations = new Map();
+  const inFlightExecutions = new Map();
 
   async function ensureCapacityReady() {
     if (!capacityRegistry) {
@@ -193,23 +194,60 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     if (!body || typeof body.token_id !== 'string' || body.token_id.trim().length === 0 || typeof body.reason !== 'string' || body.reason.trim().length === 0 || invalidExpiry) {
       return { statusCode: 422, body: { error_code: 'ONTOLOGY_VIOLATION', message: invalidExpiry ? 'expires_at must be a valid date-time.' : 'token_id and reason are required.', escalation_required: false } };
     }
-    await activeRevocationStore.revoke({
-      tokenId: body.token_id,
-      expiresAt: expiresAt || null,
-      revokedBy: authentication.subject,
-      reason: body.reason
-    });
+    try {
+      await activeRevocationStore.revoke({
+        tokenId: body.token_id,
+        expiresAt: expiresAt || null,
+        revokedBy: authentication.subject,
+        reason: body.reason
+      });
+    } catch {
+      return { statusCode: 503, body: { error_code: 'REVOCATION_UNAVAILABLE', message: 'Token revocation administration is unavailable.', escalation_required: false } };
+    }
     return { statusCode: 200, body: { token_id: body.token_id, revoked: true } };
   }
 
-  async function executeEnrollment({ body, identity }) {
+  async function executeEnrollment(input) {
+    const { identity } = input;
+    if (!identity.idempotencyKey) {
+      return executeEnrollmentOnce(input);
+    }
+
+    const scopedKey = JSON.stringify([identity.tenantId, identity.idempotencyKey]);
+    const inFlight = inFlightExecutions.get(scopedKey);
+    if (inFlight) {
+      const response = await inFlight;
+      if (response.statusCode === 200 && response.body?.execution_id) {
+        return { ...response, body: { ...response.body, replayed: true } };
+      }
+      return response;
+    }
+
+    const execution = typeof executionStore.withIdempotencyLock === 'function'
+      ? executionStore.withIdempotencyLock(
+        identity.tenantId,
+        identity.idempotencyKey,
+        transactionStore => executeEnrollmentOnce(input, transactionStore)
+      )
+      : executeEnrollmentOnce(input, executionStore);
+    inFlightExecutions.set(scopedKey, execution);
+    try {
+      return await execution;
+    } finally {
+      if (inFlightExecutions.get(scopedKey) === execution) {
+        inFlightExecutions.delete(scopedKey);
+      }
+    }
+  }
+
+  async function executeEnrollmentOnce({ body, identity }, store = executionStore) {
     const startedAt = new Date().toISOString();
     const payload = body.payload;
     const inputReference = payload.request_id || `REQ-${crypto.randomUUID()}`;
     const request = { ...identity, startedAt, inputReference };
 
   if (identity.idempotencyKey) {
-    const existingExecution = await executionStore.findByIdempotencyKey(identity.tenantId, identity.idempotencyKey);
+    const existingExecution = await store.findByIdempotencyKey(identity.tenantId, identity.idempotencyKey);
     if (existingExecution) {
       return {
         statusCode: 200,
@@ -229,7 +267,18 @@ export function createRegistrarService({ executionStore = createDefaultExecution
       escalations: ['Academic Registrar'],
       failures: decision.failures
     });
-    const savedExecution = await executionStore.save(execution);
+    const savedExecution = await store.save(execution);
+    if (savedExecution.execution_id !== execution.execution_id) {
+      return {
+        statusCode: 200,
+        body: {
+          execution_id: savedExecution.execution_id,
+          status: savedExecution.state === 'completed' ? 'COMPLETED' : 'ESCALATED_TO_HUMAN',
+          replayed: true,
+          execution: savedExecution
+        }
+      };
+    }
     return { statusCode: 200, body: { execution_id: savedExecution.execution_id, status: 'ESCALATED_TO_HUMAN', execution: savedExecution } };
   }
 
@@ -242,7 +291,18 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     outputReferences: [`ENR-${crypto.randomUUID()}`],
     deliveryStatus: 'delivered'
   });
-  const savedExecution = await executionStore.save(execution);
+  const savedExecution = await store.save(execution);
+  if (savedExecution.execution_id !== execution.execution_id) {
+    return {
+      statusCode: 200,
+      body: {
+        execution_id: savedExecution.execution_id,
+        status: savedExecution.state === 'completed' ? 'COMPLETED' : 'ESCALATED_TO_HUMAN',
+        replayed: true,
+        execution: savedExecution
+      }
+    };
+  }
   return {
     statusCode: 200,
     body: {

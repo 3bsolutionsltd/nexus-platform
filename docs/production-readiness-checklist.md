@@ -36,6 +36,9 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Enforce tenant-scoped authorization and audit access.
 - [x] Enforce institution-specific human-owner authorization from verified institution claims.
 - [x] Persist executions with tenant-scoped idempotency.
+- [x] Coalesce concurrent same-tenant idempotent dispatches within one registrar instance, with cross-tenant key isolation and rejected-request retry coverage; cross-instance atomicity remains unverified.
+- [x] Verify PostgreSQL advisory-lock idempotency across separate registrar/store instances, including same-tenant coalescing, tenant isolation, and rollback/retry; all 26 PostgreSQL adapter tests pass locally after migrations `001` through `019`.
+- [ ] Verify advisory-lock idempotency in a managed multi-replica deployment and collect deployment/failover evidence.
 - [x] Provide request IDs, trace propagation, structured logs, health, readiness, and metrics.
 
 ## Shared Engine Reference Slices
@@ -123,11 +126,17 @@ This checklist tracks verified runtime capability separately from remaining plat
 ## Data, Deployment, and Operations
 
 - [x] Apply and verify PostgreSQL migrations `001` through `019`.
-- [x] Run live PostgreSQL tests for execution, tasks, workflow timers, worker capacity leases, token revocation, Knowledge indexing and embeddings, Communication history and webhook replay claims, and Integration history including dead letters, reconciliation, circuit state, replay protection, and environment-backed vector-index composition; migrations `001` through `019` apply successfully and all 23 tests pass in a disposable Node container attached to `nexus-platform_default`.
+- [x] Verify migration transaction atomicity by running migration SQL and ledger writes on one acquired PostgreSQL client; live isolated-schema coverage confirms commit and rollback of DDL and ledger changes after an injected ledger-write failure. No migration was added.
+- [x] Run live PostgreSQL tests for execution, tasks, workflow timers, worker capacity leases, token revocation, Knowledge indexing and embeddings, Communication history and webhook replay claims, and Integration history including dead letters, reconciliation, circuit state, replay protection, and environment-backed vector-index composition; migrations `001` through `019` apply successfully and all 26 tests pass in a disposable Node container attached to `nexus-platform_default`.
 - [x] Provide non-root Docker and local Compose artifacts.
-- [x] Build the `nexus-platform:0.1.0` image and verify local Compose startup with healthy `/health` and `/ready` probes; migrations apply and all 23 PostgreSQL adapter tests pass in a disposable Node container attached to the Compose network.
+- [x] Build the `nexus-platform:0.1.0` image and verify local Compose startup with healthy `/health` and `/ready` probes; migrations apply and all 26 PostgreSQL adapter tests pass in a disposable Node container attached to the Compose network.
+- [x] Build an ACA-targeted image with the pinned Canon `1.3.0` manifest and authorization catalog packaged into the image; focused packaging tests pass 2/2 and local container `/health` returns `200`.
+- [x] Provision a Basic Azure Container Registry in South Africa North and push the ACA-targeted `nexus-platform:devqa` image; registry `nexusdevqa-gncbh7fcdva6h0es.azurecr.io` reports successful image digest `sha256:e430cb3fbd496cee06918c4229f8f28c83a9c5d5f9c68193ed12604058bda0b3`.
+- [x] Prepare and locally validate the parameterized ACA runtime and manual migration Job template; Bicep and example parameters compile and focused configuration tests pass 5/5. The runtime stays excluded by default until migration success; this is configuration evidence only.
+- [x] Prepare a Google Cloud Run dev/QA deployment runbook covering Artifact Registry, Cloud SQL, Secret Manager, least-privilege service identities, scale-to-zero, cost controls, and migration-gated rollout; four focused configuration checks pass. No Google Cloud resources were provisioned.
+- [ ] Verify Google Cloud project billing/credit and `africa-south1` service/SKU availability; provision Cloud SQL and Secret Manager only after reviewing costs, then run the migration Job before deploying Cloud Run.
 - [x] Provide recovery runbook, validate CycloneDX SBOM generation for `nexus-platform` `0.1.0` (CycloneDX 1.5, 31 components), AMIS certification, and release gate.
-- [ ] Verify a managed deployment definition and target-cluster startup.
+- [ ] Verify Google Cloud Run startup, authenticated app behavior, multi-instance operation, ingress, and failure recovery in the approved dev/QA project.
 - [ ] Add ingress/TLS, secret management, distributed rate limiting, network policy, and scaling.
 - [ ] Add dashboards, alerts, redaction, SLOs, audit export, and distributed traces.
 - [ ] Add backup/restore, PITR, HA, and recovery exercise evidence.
@@ -157,6 +166,7 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Reject malformed assignment-provider authorization input before transport with a fail-closed contract error.
 - [x] Verify registrar composition uses the assignment provider for role resolution while retaining the authorization registry for dispatch governance.
 - [ ] Add contract, provider authorization, concurrency, load, failure-injection, security, and deployment smoke tests.
+  - [x] Verify locally executable OpenAPI/JSON Schema contract tests, 8-way concurrent idempotent dispatch convergence, 24-request 3-tenant burst isolation, `503` readiness/revocation failure injection, and payload/JWT/spoofed-header security boundaries (`186/186` runtime tests); target-environment deployment smoke tests remain open.
 
 ## Current Next Slice
 

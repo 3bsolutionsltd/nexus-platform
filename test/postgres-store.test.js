@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
 import test from 'node:test';
+import { runMigrations } from '../src/database-migrations.js';
 import { PostgresExecutionStore } from '../src/execution-store.js';
 import { PostgresCapacityRegistry } from '../src/capacity-registry.js';
 import { PostgresCommunicationCircuitBreaker } from '../src/communication-circuit-breaker.js';
@@ -12,8 +17,90 @@ import { PostgresTokenRevocationStore } from '../src/revocation-store.js';
 import { createIdentityProvider } from '../src/identity-provider.js';
 import { PostgresTaskQueueStore } from '../src/task-queue.js';
 import { PostgresWorkflowTimerStore } from '../src/workflow-timer-store.js';
+import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
 
 const connectionString = process.env.DATABASE_URL;
+
+test('postgres migrations roll back DDL when the migration ledger insert fails', { skip: !connectionString }, async () => {
+  const pool = new pg.Pool({ connectionString, max: 3 });
+  const suffix = crypto.randomUUID().replaceAll('-', '');
+  const schemaName = `nexus_migration_atomicity_${suffix}`;
+  const migrationDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-migration-atomicity-'));
+  const successfulTable = `nexus_migration_success_${suffix}`;
+  const failedTable = `nexus_migration_rollback_${suffix}`;
+  let alternatingClients = [];
+  let queryIndex = 0;
+  const failLedgerInsert = (query, values) => {
+    const sql = typeof query === 'string' ? query : query.text;
+    const parameters = Array.isArray(values?.[0]) ? values[0] : values;
+    if (/^\s*INSERT INTO nexus_schema_migrations/i.test(sql) && parameters?.[0] === '021') {
+      throw new Error('injected migration ledger failure');
+    }
+  };
+  const alternatingPool = {
+    query: (query, ...values) => {
+      const client = alternatingClients[queryIndex++ % alternatingClients.length];
+      failLedgerInsert(query, values);
+      return client.query(query, ...values);
+    },
+    connect: async () => {
+      const client = await pool.connect();
+      await client.query(`SET search_path TO ${schemaName}, public`);
+      const query = client.query.bind(client);
+      client.query = (statement, ...values) => {
+        failLedgerInsert(statement, values);
+        return query(statement, ...values);
+      };
+      return client;
+    }
+  };
+
+  try {
+    await pool.query(`CREATE SCHEMA ${schemaName}`);
+    alternatingClients = [await pool.connect(), await pool.connect()];
+    await Promise.all(alternatingClients.map(client => client.query(`SET search_path TO ${schemaName}, public`)));
+    await fs.writeFile(
+      path.join(migrationDirectory, '020_test_success.sql'),
+      `CREATE TABLE ${successfulTable} (id integer NOT NULL);`
+    );
+    await runMigrations(alternatingPool, migrationDirectory);
+    const committed = await pool.query(
+      'SELECT to_regclass($1) AS table_name, EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = $2 AND table_name = $3) AS recorded',
+      [`${schemaName}.${successfulTable}`, schemaName, successfulTable]
+    );
+    assert.ok(committed.rows[0].table_name);
+    assert.equal(committed.rows[0].recorded, true);
+
+    await fs.writeFile(
+      path.join(migrationDirectory, '021_test_rollback.sql'),
+      `CREATE TABLE ${failedTable} (id integer NOT NULL);`
+    );
+    await assert.rejects(
+      () => runMigrations(alternatingPool, migrationDirectory),
+      /injected migration ledger failure/
+    );
+    const rolledBack = await pool.query(
+      `SELECT to_regclass($1) AS table_name,
+        EXISTS (SELECT 1 FROM ${schemaName}.nexus_schema_migrations WHERE version = '020') AS prior_migration_recorded,
+        EXISTS (SELECT 1 FROM ${schemaName}.nexus_schema_migrations WHERE version = '021') AS failed_migration_recorded`,
+      [`${schemaName}.${failedTable}`]
+    );
+    assert.equal(rolledBack.rows[0].table_name, null);
+    assert.equal(rolledBack.rows[0].prior_migration_recorded, true);
+    assert.equal(rolledBack.rows[0].failed_migration_recorded, false);
+  } finally {
+    for (const client of alternatingClients) {
+      try {
+        await client.query('ROLLBACK');
+      } finally {
+        client.release();
+      }
+    }
+    await pool.query(`DROP SCHEMA IF EXISTS ${schemaName} CASCADE`);
+    await pool.end();
+    await fs.rm(migrationDirectory, { recursive: true, force: true });
+  }
+});
 
 test('postgres token revocation store persists active revocations and ignores expired ones', { skip: !connectionString }, async () => {
   const store = new PostgresTokenRevocationStore(connectionString);
@@ -103,6 +190,111 @@ test('postgres execution store persists and scopes idempotency records', { skip:
     assert.equal(await store.findByIdempotencyKey(`TNT-${'Z'.repeat(8)}`, first.idempotency_key), null);
   } finally {
     await store.close();
+  }
+});
+
+test('postgres idempotency lock coalesces dispatches across registrar instances', { skip: !connectionString }, async () => {
+  const firstStore = new PostgresExecutionStore(connectionString);
+  const secondStore = new PostgresExecutionStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const otherTenantId = `TNT-${crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+  const idempotencyKey = `cross-instance-${suffix}`;
+  const headers = {
+    'x-nexus-tenant-id': tenantId,
+    'x-digital-worker-id': EXECUTING_WORKER,
+    'x-human-owner-id': 'HUM-AMIS-ACADEMIC-HEAD',
+    'x-trace-id': `trace-${suffix}`,
+    'x-idempotency-key': idempotencyKey
+  };
+  const request = {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: `REQ-${suffix}`, student_id: 'STU-000006', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  };
+  const headersFor = scopedTenantId => ({ ...headers, 'x-nexus-tenant-id': scopedTenantId });
+  const firstService = createRegistrarService({ executionStore: firstStore, capacityRegistry: null });
+  const secondService = createRegistrarService({ executionStore: secondStore, capacityRegistry: null });
+  let releaseFirstSave;
+  let firstSaveEntered;
+  const firstSaveReady = new Promise(resolve => { firstSaveEntered = resolve; });
+  const withFirstLock = firstStore.withIdempotencyLock.bind(firstStore);
+  firstStore.withIdempotencyLock = (lockedTenantId, lockedKey, callback) => withFirstLock(
+    lockedTenantId,
+    lockedKey,
+    transactionStore => callback({
+      findByIdempotencyKey: transactionStore.findByIdempotencyKey,
+      save: async record => {
+        firstSaveEntered();
+        await new Promise(resolve => { releaseFirstSave = resolve; });
+        return transactionStore.save(record);
+      }
+    })
+  );
+  const requests = [];
+
+  try {
+    requests.push(firstService.dispatch(headers, request));
+    await firstSaveReady;
+    requests.push(secondService.dispatch(headers, request));
+    const secondCompletedBeforeRelease = await Promise.race([
+      requests[1].then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 100))
+    ]);
+
+    assert.equal(secondCompletedBeforeRelease, false);
+    requests.push(secondService.dispatch(headersFor(otherTenantId), request));
+    const otherTenantResponse = await Promise.race([
+      requests[2],
+      new Promise(resolve => setTimeout(() => resolve(null), 2000))
+    ]);
+
+    assert.ok(otherTenantResponse);
+    assert.equal(otherTenantResponse.statusCode, 200);
+    assert.equal(otherTenantResponse.body.execution.tenant_id, otherTenantId);
+    releaseFirstSave();
+    const [first, second] = await Promise.all(requests.slice(0, 2));
+    assert.equal(first.statusCode, 200);
+    assert.equal(second.statusCode, 200);
+    assert.equal(first.body.execution_id, second.body.execution_id);
+    assert.equal(second.body.replayed, true);
+    assert.notEqual(first.body.execution_id, otherTenantResponse.body.execution_id);
+  } finally {
+    releaseFirstSave?.();
+    await Promise.allSettled(requests);
+    await Promise.all([firstService.close(), secondService.close()]);
+  }
+});
+
+test('postgres idempotency transaction rolls back failed claims and releases its lock', { skip: !connectionString }, async () => {
+  const firstStore = new PostgresExecutionStore(connectionString);
+  const secondStore = new PostgresExecutionStore(connectionString);
+  const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase();
+  const tenantId = `TNT-${suffix}`;
+  const idempotencyKey = `rollback-${suffix}`;
+  const failed = {
+    execution_id: `EXE-${crypto.randomUUID()}`,
+    tenant_id: tenantId,
+    idempotency_key: idempotencyKey,
+    state: 'failed'
+  };
+  const retry = { ...failed, execution_id: `EXE-${crypto.randomUUID()}`, state: 'completed' };
+
+  try {
+    await assert.rejects(
+      () => firstStore.withIdempotencyLock(tenantId, idempotencyKey, async transactionStore => {
+        await transactionStore.save(failed);
+        throw new Error('injected execution failure');
+      }),
+      /injected execution failure/
+    );
+    assert.equal(await secondStore.findByIdempotencyKey(tenantId, idempotencyKey), null);
+    assert.deepEqual(
+      await secondStore.withIdempotencyLock(tenantId, idempotencyKey, transactionStore => transactionStore.save(retry)),
+      retry
+    );
+  } finally {
+    await Promise.all([firstStore.close(), secondStore.close()]);
   }
 });
 

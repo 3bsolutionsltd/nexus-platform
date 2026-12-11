@@ -1,0 +1,247 @@
+name: Nexus Platform Azure Release and Smoke Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Target Azure deployment environment (non-production ACA or staging AKS)
+        required: true
+        type: choice
+        options:
+          - aca-dev
+          - aca-qa
+          - aks-staging
+      canon_release:
+        description: Pinned Canon release tag version
+        required: true
+        default: '1.3.0'
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  NEXUS_CANON_RELEASE: ${{ inputs.canon_release }}
+
+jobs:
+  build-scan-and-sign:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    outputs:
+      image_digest: ${{ steps.push_sign.outputs.image_digest }}
+    defaults:
+      run:
+        working-directory: nexus-platform
+    steps:
+      - name: Checkout nexus-platform
+        uses: actions/checkout@v4
+        with:
+          path: nexus-platform
+
+      - name: Checkout pinned nexus-canon
+        uses: actions/checkout@v4
+        with:
+          repository: 3bsolutionsltd/nexus-canon
+          ref: v${{ inputs.canon_release }}
+          path: nexus-canon
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: nexus-platform/package-lock.json
+
+      - name: Run pre-release contract and certification gates
+        env:
+          NEXUS_CANON_PATH: ${{ github.workspace }}/nexus-canon
+        run: |
+          npm ci
+          npm run check
+          npm run release:check
+          npm run certify:agronomy
+          npm run certify:pastoral
+          npm run certify:inventory
+          npm run certify:fleet
+          npm run verify:kubernetes
+          mkdir -p artifacts
+          npm run release:sbom > artifacts/nexus-platform-sbom.cdx.json
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to Azure Container Registry
+        run: az acr login --name "${{ vars.ACR_NAME }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build release container image
+        uses: docker/build-push-action@v6
+        with:
+          context: nexus-platform
+          file: nexus-platform/Dockerfile
+          load: true
+          push: false
+          tags: ${{ vars.ACR_LOGIN_SERVER }}/nexus-platform:${{ github.sha }}
+
+      - name: Scan release image with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ vars.ACR_LOGIN_SERVER }}/nexus-platform:${{ github.sha }}
+          format: json
+          output: nexus-platform/artifacts/trivy-release-scan.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Push image, sign digest, and attest SBOM
+        id: push_sign
+        run: |
+          IMAGE_REF="${{ vars.ACR_LOGIN_SERVER }}/nexus-platform:${{ github.sha }}"
+          docker push "${IMAGE_REF}"
+          IMAGE_DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_REF}")"
+          cosign sign --yes "${IMAGE_DIGEST}"
+          cosign attest --yes --predicate artifacts/nexus-platform-sbom.cdx.json --type cyclonedx "${IMAGE_DIGEST}"
+          echo "image_digest=${IMAGE_DIGEST}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload release SBOM and scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-release-evidence-${{ inputs.target_environment }}
+          path: nexus-platform/artifacts/
+          retention-days: 90
+
+  deploy-aca:
+    needs: build-scan-and-sign
+    if: inputs.target_environment == 'aca-dev' || inputs.target_environment == 'aca-qa'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Checkout nexus-platform
+        uses: actions/checkout@v4
+        with:
+          path: nexus-platform
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: nexus-platform/package-lock.json
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Apply PostgreSQL migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npm --prefix nexus-platform ci --omit=dev
+          npm --prefix nexus-platform run db:migrate
+
+      - name: Deploy signed image to Azure Container App
+        run: |
+          az containerapp update \
+            --name "${{ vars.ACA_APP_NAME }}" \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --image "${{ needs.build-scan-and-sign.outputs.image_digest }}" \
+            --set-env-vars "NODE_ENV=production" "NEXUS_CANON_RELEASE=${{ inputs.canon_release }}"
+
+      - name: Run Azure Container Apps HTTP smoke tests
+        run: |
+          FQDN="$(az containerapp show --name "${{ vars.ACA_APP_NAME }}" --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" --query "properties.configuration.ingress.fqdn" -o tsv)"
+          curl --fail --silent --show-error "https://${FQDN}/health"
+          curl --fail --silent --show-error "https://${FQDN}/ready"
+          STATUS_CODE="$(curl -s -o /dev/null -w "%{http_code}" -X POST "https://${FQDN}/v1/orchestration/dispatch" -H "content-type: application/json" -d '{}')"
+          if [ "${STATUS_CODE}" != "401" ]; then
+            echo "Expected 401 fail-closed auth probe, got ${STATUS_CODE}"
+            exit 1
+          fi
+
+  deploy-aks:
+    needs: build-scan-and-sign
+    if: inputs.target_environment == 'aks-staging'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Checkout nexus-platform
+        uses: actions/checkout@v4
+        with:
+          path: nexus-platform
+
+      - name: Checkout pinned nexus-canon
+        uses: actions/checkout@v4
+        with:
+          repository: 3bsolutionsltd/nexus-canon
+          ref: v${{ inputs.canon_release }}
+          path: nexus-canon
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: nexus-platform/package-lock.json
+
+      - name: Azure OIDC login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set AKS context
+        uses: azure/aks-set-context@v4
+        with:
+          resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
+
+      - name: Verify pre-provisioned Kubernetes secret and apply pinned Canon ConfigMap
+        run: |
+          kubectl get secret nexus-platform-config --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" >/dev/null
+          kubectl create configmap nexus-canon-release \
+            --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" \
+            --from-file=digital-registrar.json=nexus-canon/06-implementations/workers/digital-registrar.json \
+            --from-file=authorization-permissions.json=nexus-canon/04-blueprint/schemas/authorization-permissions.json \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply PostgreSQL migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npm --prefix nexus-platform ci --omit=dev
+          npm --prefix nexus-platform run db:migrate
+
+      - name: Deploy Kubernetes workload with signed image digest
+        run: |
+          kubectl apply --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" -f nexus-platform/deploy/kubernetes/nexus-platform.yaml
+          kubectl set image --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" deployment/nexus-platform app="${{ needs.build-scan-and-sign.outputs.image_digest }}"
+          kubectl rollout status --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" deployment/nexus-platform --timeout=180s
+
+      - name: Run AKS cluster smoke tests
+        run: |
+          kubectl port-forward --namespace "${{ vars.K8S_NAMESPACE || 'default' }}" service/nexus-platform 18080:80 &
+          PF_PID=$!
+          trap "kill ${PF_PID} || true" EXIT
+          sleep 5
+          curl --fail --silent --show-error "http://127.0.0.1:18080/health"
+          curl --fail --silent --show-error "http://127.0.0.1:18080/ready"
+          STATUS_CODE="$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://127.0.0.1:18080/v1/orchestration/dispatch" -H "content-type: application/json" -d '{}')"
+          if [ "${STATUS_CODE}" != "401" ]; then
+            echo "Expected 401 fail-closed auth probe, got ${STATUS_CODE}"
+            exit 1
+          fi

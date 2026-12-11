@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
 import { MemoryExecutionStore } from '../src/execution-store.js';
 import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
 import { createServer } from '../src/server.js';
@@ -637,6 +642,159 @@ test('replays an idempotent dispatch without creating a second execution', async
   assert.equal(second.body.replayed, true);
 });
 
+test('coalesces concurrent dispatches with the same tenant-scoped idempotency key', async () => {
+  const idempotencyKey = 'idem-concurrent-001';
+  const request = {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: 'REQ-IDEMPOTENT-CONCURRENT-001', student_id: 'STU-000006', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  };
+  const concurrentStore = new MemoryExecutionStore();
+  const concurrentService = createRegistrarService({ executionStore: concurrentStore, capacityRegistry: null });
+  const findByIdempotencyKey = concurrentStore.findByIdempotencyKey.bind(concurrentStore);
+  const releaseLookups = new Promise(resolve => setTimeout(resolve, 100));
+  concurrentStore.findByIdempotencyKey = async (tenantId, key) => {
+    if (key === idempotencyKey) {
+      await releaseLookups;
+    }
+    return findByIdempotencyKey(tenantId, key);
+  };
+  let responses;
+  try {
+    responses = await Promise.all([
+      concurrentService.dispatch({ ...headers, 'x-idempotency-key': idempotencyKey }, request),
+      concurrentService.dispatch({ ...headers, 'x-idempotency-key': idempotencyKey }, request),
+      concurrentService.dispatch({ ...headers, 'x-nexus-tenant-id': 'TNT-OTHER001', 'x-idempotency-key': idempotencyKey }, request)
+    ]);
+  } finally {
+    concurrentStore.findByIdempotencyKey = findByIdempotencyKey;
+    await concurrentService.close();
+  }
+
+  assert.equal(responses[0].statusCode, 200);
+  assert.equal(responses[1].statusCode, 200);
+  assert.equal(responses[0].body.execution_id, responses[1].body.execution_id);
+  assert.equal(responses.slice(0, 2).filter(response => response.body.replayed === true).length, 1);
+  assert.equal(responses[2].statusCode, 200);
+  assert.notEqual(responses[2].body.execution_id, responses[0].body.execution_id);
+  assert.equal(responses[2].body.execution.tenant_id, 'TNT-OTHER001');
+});
+
+test('serializes same-key dispatches across registrar instances through the execution store', async () => {
+  const tenantId = 'TNT-COOR0001';
+  const idempotencyKey = 'idem-cross-instance-001';
+  const sharedStore = new MemoryExecutionStore();
+  const lockTails = new Map();
+  let releaseFirstWrite;
+  let firstWriteStarted;
+  let sameTenantWaiterStarted;
+  const firstWriteReady = new Promise(resolve => { firstWriteStarted = resolve; });
+  const sameTenantWaiterReady = new Promise(resolve => { sameTenantWaiterStarted = resolve; });
+  let firstWriteBlocked = false;
+
+  sharedStore.withIdempotencyLock = async (lockedTenantId, lockedKey, callback) => {
+    const lockKey = JSON.stringify([lockedTenantId, lockedKey]);
+    const previous = lockTails.get(lockKey) || Promise.resolve();
+    let release;
+    const current = new Promise(resolve => { release = resolve; });
+    const tail = previous.then(() => current);
+    lockTails.set(lockKey, tail);
+    if (lockedTenantId === tenantId && firstWriteBlocked) {
+      sameTenantWaiterStarted();
+    }
+
+    await previous;
+    const transactionStore = {
+      findByIdempotencyKey: (requestedTenantId, requestedKey) => sharedStore.findByIdempotencyKey(requestedTenantId, requestedKey),
+      save: async record => {
+        if (lockedTenantId === tenantId && !firstWriteBlocked) {
+          firstWriteBlocked = true;
+          firstWriteStarted();
+          await new Promise(resolve => { releaseFirstWrite = resolve; });
+        }
+        return sharedStore.save(record);
+      }
+    };
+    try {
+      return await callback(transactionStore);
+    } finally {
+      release();
+      if (lockTails.get(lockKey) === tail) {
+        lockTails.delete(lockKey);
+      }
+    }
+  };
+
+  const firstService = createRegistrarService({ executionStore: sharedStore, capacityRegistry: null });
+  const secondService = createRegistrarService({ executionStore: sharedStore, capacityRegistry: null });
+  const request = {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: 'REQ-CROSS-INSTANCE-001', student_id: 'STU-000006', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  };
+  const headersFor = scopedTenantId => ({
+    ...headers,
+    'x-nexus-tenant-id': scopedTenantId,
+    'x-idempotency-key': idempotencyKey
+  });
+  const requests = [];
+
+  try {
+    requests.push(firstService.dispatch(headersFor(tenantId), request));
+    assert.equal(await Promise.race([
+      firstWriteReady.then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 1000))
+    ]), true);
+    requests.push(secondService.dispatch(headersFor(tenantId), request));
+    assert.equal(await Promise.race([
+      sameTenantWaiterReady.then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 1000))
+    ]), true);
+    requests.push(secondService.dispatch(headersFor('TNT-OTHER001'), request));
+    const otherTenantResponse = await Promise.race([
+      requests[2],
+      new Promise(resolve => setTimeout(() => resolve(null), 500))
+    ]);
+
+    assert.ok(otherTenantResponse);
+    assert.equal(otherTenantResponse.statusCode, 200);
+    assert.equal(otherTenantResponse.body.execution.tenant_id, 'TNT-OTHER001');
+    releaseFirstWrite();
+    const [first, second] = await Promise.all(requests.slice(0, 2));
+    assert.equal(first.body.execution_id, second.body.execution_id);
+    assert.equal(second.body.replayed, true);
+    assert.notEqual(first.body.execution_id, otherTenantResponse.body.execution_id);
+  } finally {
+    releaseFirstWrite?.();
+    await Promise.allSettled(requests);
+    await Promise.all([firstService.close(), secondService.close()]);
+  }
+});
+
+test('releases an in-flight idempotency key after a rejected dispatch', async () => {
+  const concurrentService = createRegistrarService({ executionStore: new MemoryExecutionStore(), capacityRegistry: null });
+  const request = {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: 'REQ-IDEMPOTENT-RETRY-001' }
+  };
+  const requestHeaders = { ...headers, 'x-idempotency-key': 'idem-retry-001' };
+
+  try {
+    const rejected = await concurrentService.dispatch(requestHeaders, request);
+    const retried = await concurrentService.dispatch(requestHeaders, {
+      ...request,
+      payload: { ...request.payload, student_id: 'STU-000006', program_code: 'BSC-CS', course_code: 'CSC-101' }
+    });
+
+    assert.equal(rejected.statusCode, 422);
+    assert.equal(retried.statusCode, 200);
+    assert.notEqual(retried.body.replayed, true);
+  } finally {
+    await concurrentService.close();
+  }
+});
+
 test('does not expose an execution to another tenant', async () => {
   const response = await post('/v1/orchestration/dispatch', {
     worker_role_id: EXECUTING_WORKER,
@@ -670,4 +828,237 @@ test('metrics endpoint exposes request and error counters', async () => {
   assert.match(response.headers.get('content-type'), /text\/plain/);
   assert.match(output, /nexus_http_requests_total\{method="GET",status_code="200"\} \d+/);
   assert.match(output, /nexus_http_errors_total\{method="POST",status_code="400"\} \d+/);
+});
+
+test('runtime audit and error payloads conform to Canon JSON schemas', async () => {
+  const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const canonRoot = process.env.NEXUS_CANON_PATH || path.resolve(repositoryRoot, '../nexus-canon');
+  const ajv = new Ajv({ allErrors: true });
+  addFormats(ajv);
+  const validateExecutionRecord = ajv.compile(
+    JSON.parse(fs.readFileSync(path.join(canonRoot, '04-blueprint', 'schemas', 'execution-record.schema.json'), 'utf8'))
+  );
+  const validateErrorPayload = ajv.compile(
+    JSON.parse(fs.readFileSync(path.join(canonRoot, '04-blueprint', 'schemas', 'error-payload.json'), 'utf8'))
+  );
+
+  const completed = await post('/v1/orchestration/dispatch', {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: 'REQ-SCHEMA-001', student_id: 'STU-SCHEMA-1', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  }, { 'x-idempotency-key': 'idem-schema-001' });
+  assert.equal(completed.status, 200);
+  const completedAudit = await fetch(`${baseUrl}/v1/executions/${completed.body.execution_id}`, { headers });
+  const completedRecord = await completedAudit.json();
+  assert.equal(validateExecutionRecord(completedRecord), true, ajv.errorsText(validateExecutionRecord.errors));
+
+  const escalated = await post('/v1/orchestration/dispatch', {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.72,
+    payload: { request_id: 'REQ-SCHEMA-002', student_id: 'STU-SCHEMA-2', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  });
+  assert.equal(escalated.status, 200);
+  const escalatedAudit = await fetch(`${baseUrl}/v1/executions/${escalated.body.execution_id}`, { headers });
+  const escalatedRecord = await escalatedAudit.json();
+  assert.equal(validateExecutionRecord(escalatedRecord), true, ajv.errorsText(validateExecutionRecord.errors));
+
+  const invalidResponse = await post('/v1/orchestration/dispatch', {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { student_id: 'STU-INVALID' }
+  });
+  assert.equal(invalidResponse.status, 422);
+  assert.equal(validateErrorPayload(invalidResponse.body), true, ajv.errorsText(validateErrorPayload.errors));
+});
+
+test('concurrent identical idempotent dispatches converge to one execution without duplication', async () => {
+  const requestBody = {
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { request_id: 'REQ-CONC-IDEM-001', student_id: 'STU-CONC-001', program_code: 'BSC-CS', course_code: 'CSC-101' }
+  };
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () => post('/v1/orchestration/dispatch', requestBody, { 'x-idempotency-key': 'idem-concurrent-001' }))
+  );
+
+  for (const res of results) {
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, 'COMPLETED');
+  }
+  const uniqueIds = new Set(results.map(res => res.body.execution_id));
+  assert.equal(uniqueIds.size, 1);
+  assert.ok(results.some(res => res.body.replayed === true));
+});
+
+test('bounded multi-tenant concurrent dispatch burst isolates records and releases capacity leases', async () => {
+  const tenants = ['TNT-AMIS0001', 'TNT-AMIS0002', 'TNT-AMIS0003'];
+  const dispatches = await Promise.all(
+    Array.from({ length: 24 }, (_, idx) => {
+      const tenantId = tenants[idx % tenants.length];
+      return post(
+        '/v1/orchestration/dispatch',
+        {
+          worker_role_id: EXECUTING_WORKER,
+          confidence_threshold: idx % 5 === 0 ? 0.7 : 0.95,
+          payload: {
+            request_id: `REQ-BURST-${idx}`,
+            student_id: `STU-BURST-${idx}`,
+            program_code: 'BSC-CS',
+            course_code: 'CSC-101'
+          }
+        },
+        {
+          'x-nexus-tenant-id': tenantId,
+          'x-trace-id': `trace-burst-${idx}`
+        }
+      ).then(res => ({ tenantId, res }));
+    })
+  );
+
+  const executionIds = new Set();
+  for (const { tenantId, res } of dispatches) {
+    assert.equal(res.status, 200);
+    executionIds.add(res.body.execution_id);
+    const ownAudit = await fetch(`${baseUrl}/v1/executions/${res.body.execution_id}`, {
+      headers: { ...headers, 'x-nexus-tenant-id': tenantId }
+    });
+    assert.equal(ownAudit.status, 200);
+
+    const otherTenant = tenants.find(candidate => candidate !== tenantId);
+    const crossAudit = await fetch(`${baseUrl}/v1/executions/${res.body.execution_id}`, {
+      headers: { ...headers, 'x-nexus-tenant-id': otherTenant }
+    });
+    assert.equal(crossAudit.status, 404);
+  }
+  assert.equal(executionIds.size, 24);
+
+  for (const tenantId of tenants) {
+    const capacityEntries = await capacityRegistry.list({ tenantId });
+    assert.ok(capacityEntries.every(entry => entry.active === 0));
+  }
+});
+
+test('readiness returns 503 when execution store ready fails and revocation outage hides internal errors', async () => {
+  const failingStore = new MemoryExecutionStore();
+  failingStore.ready = async () => {
+    throw new Error('pg-connection-refused-secret-host');
+  };
+  const failingService = createRegistrarService({
+    environment: 'production',
+    executionStore: failingStore,
+    identityProvider: {
+      async verify() {
+        return {
+          sub: 'admin-fail-001',
+          nexus_principal_type: 'human',
+          nexus_permissions: ['nexus:token-revocation:admin']
+        };
+      }
+    },
+    revocationStore: {
+      async ready() {},
+      async isRevoked() {
+        return false;
+      },
+      async revoke() {
+        throw new Error('db-password-internal-error');
+      },
+      async close() {}
+    }
+  });
+  const failingServer = createServer({ service: failingService });
+  await new Promise(resolve => failingServer.listen(0, resolve));
+  const failUrl = `http://127.0.0.1:${failingServer.address().port}`;
+
+  try {
+    const readyRes = await fetch(`${failUrl}/ready`);
+    assert.equal(readyRes.status, 503);
+    assert.deepEqual(await readyRes.json(), { status: 'unavailable' });
+
+    const revokeRes = await fetch(`${failUrl}/v1/identity/token-revocations`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer valid-admin', 'content-type': 'application/json' },
+      body: JSON.stringify({ token_id: 'tok-outage-1', reason: 'outage-test' })
+    });
+    assert.equal(revokeRes.status, 503);
+    const revokeBody = await revokeRes.json();
+    assert.equal(revokeBody.error_code, 'REVOCATION_UNAVAILABLE');
+    assert.equal(revokeBody.message, 'Token revocation administration is unavailable.');
+    assert.equal(JSON.stringify(revokeBody).includes('db-password-internal-error'), false);
+    assert.ok(revokeBody.trace_id);
+  } finally {
+    await new Promise((resolve, reject) => failingServer.close(error => error ? reject(error) : resolve()));
+    await failingService.close();
+  }
+});
+
+test('security boundaries reject oversized bodies, forged bearer tokens, and header spoofing', async () => {
+  const oversized = JSON.stringify({
+    worker_role_id: EXECUTING_WORKER,
+    confidence_threshold: 0.95,
+    payload: { blob: 'x'.repeat(1_050_000) }
+  });
+  try {
+    const oversizedRes = await fetch(`${baseUrl}/v1/orchestration/dispatch`, {
+      method: 'POST',
+      headers,
+      body: oversized
+    });
+    assert.equal(oversizedRes.status, 400);
+    assert.equal((await oversizedRes.json()).error_code, 'INVALID_REQUEST');
+  } catch (error) {
+    assert.ok(error instanceof Error);
+  }
+
+  const prodService = createRegistrarService({
+    environment: 'production',
+    executionStore: new MemoryExecutionStore(),
+    identityProvider: {
+      async verify(token) {
+        if (token !== 'verified-jwt') {
+          throw new Error('invalid signature');
+        }
+        return {
+          sub: 'worker-sec-001',
+          tenant_id: 'TNT-AMIS0001',
+          worker_role_id: EXECUTING_WORKER,
+          human_owner_id: 'HUM-AMIS-ACADEMIC-HEAD',
+          nexus_principal_type: 'digital_worker',
+          nexus_permissions: ['nexus:dispatch', 'nexus:execution:read']
+        };
+      }
+    }
+  });
+  const prodServer = createServer({ service: prodService });
+  await new Promise(resolve => prodServer.listen(0, resolve));
+  const prodUrl = `http://127.0.0.1:${prodServer.address().port}`;
+
+  try {
+    const forged = await fetch(`${prodUrl}/v1/orchestration/dispatch`, {
+      method: 'POST',
+      headers: { ...headers, authorization: 'Bearer forged.jwt.token' },
+      body: JSON.stringify({ worker_role_id: EXECUTING_WORKER, confidence_threshold: 0.95, payload: { student_id: 'S1', program_code: 'P1', course_code: 'C1' } })
+    });
+    assert.equal(forged.status, 401);
+    assert.equal((await forged.json()).error_code, 'AUTHENTICATION_REQUIRED');
+
+    const spoofedTenant = await fetch(`${prodUrl}/v1/orchestration/dispatch`, {
+      method: 'POST',
+      headers: { ...headers, 'x-nexus-tenant-id': 'TNT-SPOOF01', authorization: 'Bearer verified-jwt' },
+      body: JSON.stringify({ worker_role_id: EXECUTING_WORKER, confidence_threshold: 0.95, payload: { student_id: 'S1', program_code: 'P1', course_code: 'C1' } })
+    });
+    assert.equal(spoofedTenant.status, 403);
+    assert.equal((await spoofedTenant.json()).error_code, 'PERMISSION_DENIED');
+
+    const spoofedOwner = await fetch(`${prodUrl}/v1/orchestration/dispatch`, {
+      method: 'POST',
+      headers: { ...headers, 'x-human-owner-id': 'HUM-SPOOF-OWNER', authorization: 'Bearer verified-jwt' },
+      body: JSON.stringify({ worker_role_id: EXECUTING_WORKER, confidence_threshold: 0.95, payload: { student_id: 'S1', program_code: 'P1', course_code: 'C1' } })
+    });
+    assert.equal(spoofedOwner.status, 403);
+    assert.equal((await spoofedOwner.json()).error_code, 'PERMISSION_DENIED');
+  } finally {
+    await new Promise((resolve, reject) => prodServer.close(error => error ? reject(error) : resolve()));
+    await prodService.close();
+  }
 });

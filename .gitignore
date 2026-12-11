@@ -3,3 +3,4 @@ node_modules/
 coverage/
 *.log
 /data/
+deploy/azure-container-apps/parameters.devqa.bicepparam

@@ -10,8 +10,14 @@ export class MemoryExecutionStore {
   }
 
   async save(record) {
+    if (record.tenant_id && record.idempotency_key) {
+      const existing = this.#findByIdempotencyKeySync(record.tenant_id, record.idempotency_key);
+      if (existing) {
+        return existing;
+      }
+    }
     this.#records.set(record.execution_id, structuredClone(record));
-    return record;
+    return structuredClone(record);
   }
 
   async get(executionId) {
@@ -19,13 +25,17 @@ export class MemoryExecutionStore {
     return record ? structuredClone(record) : null;
   }
 
-  async findByIdempotencyKey(tenantId, idempotencyKey) {
+  #findByIdempotencyKeySync(tenantId, idempotencyKey) {
     for (const record of this.#records.values()) {
       if (record.tenant_id === tenantId && record.idempotency_key === idempotencyKey) {
         return structuredClone(record);
       }
     }
     return null;
+  }
+
+  async findByIdempotencyKey(tenantId, idempotencyKey) {
+    return this.#findByIdempotencyKeySync(tenantId, idempotencyKey);
   }
 
   async close() {}
@@ -45,9 +55,15 @@ export class FileExecutionStore {
   }
 
   async save(record) {
+    if (record.tenant_id && record.idempotency_key) {
+      const existing = this.#findByIdempotencyKeySync(record.tenant_id, record.idempotency_key);
+      if (existing) {
+        return existing;
+      }
+    }
     this.#records[record.execution_id] = structuredClone(record);
     this.#persist();
-    return record;
+    return structuredClone(record);
   }
 
   async get(executionId) {
@@ -55,9 +71,13 @@ export class FileExecutionStore {
     return record ? structuredClone(record) : null;
   }
 
-  async findByIdempotencyKey(tenantId, idempotencyKey) {
+  #findByIdempotencyKeySync(tenantId, idempotencyKey) {
     const record = Object.values(this.#records).find(candidate => candidate.tenant_id === tenantId && candidate.idempotency_key === idempotencyKey);
     return record ? structuredClone(record) : null;
+  }
+
+  async findByIdempotencyKey(tenantId, idempotencyKey) {
+    return this.#findByIdempotencyKeySync(tenantId, idempotencyKey);
   }
 
   async close() {}
@@ -97,7 +117,60 @@ export class PostgresExecutionStore {
 
   async save(record) {
     await this.#ready;
-    const result = await this.#pool.query(
+    return this.#save(this.#pool, record);
+  }
+
+  async withIdempotencyLock(tenantId, idempotencyKey, callback) {
+    if (typeof tenantId !== 'string' || tenantId.length === 0 || typeof idempotencyKey !== 'string' || idempotencyKey.length === 0) {
+      throw new TypeError('tenantId and idempotencyKey must be non-empty strings');
+    }
+    if (typeof callback !== 'function') {
+      throw new TypeError('callback must be a function');
+    }
+    await this.#ready;
+    const client = await this.#pool.connect();
+    let transactionStarted = false;
+    try {
+      await client.query('BEGIN');
+      transactionStarted = true;
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [JSON.stringify([tenantId, idempotencyKey])]
+      );
+      const transactionStore = Object.freeze({
+        findByIdempotencyKey: (requestedTenantId, requestedKey) => {
+          if (requestedTenantId !== tenantId || requestedKey !== idempotencyKey) {
+            throw new TypeError('idempotency transaction lookup must match its tenant and key');
+          }
+          return this.#findByIdempotencyKey(client, tenantId, idempotencyKey);
+        },
+        save: record => {
+          if (record.tenant_id !== tenantId || record.idempotency_key !== idempotencyKey) {
+            throw new TypeError('idempotency transaction record must match its tenant and key');
+          }
+          return this.#save(client, record);
+        }
+      });
+      const result = await callback(transactionStore);
+      await client.query('COMMIT');
+      transactionStarted = false;
+      return result;
+    } catch (error) {
+      if (transactionStarted) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          throw new AggregateError([error, rollbackError], 'PostgreSQL idempotency transaction failed and rollback could not complete', { cause: error });
+        }
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async #save(queryable, record) {
+    const result = await queryable.query(
       `INSERT INTO nexus_executions (execution_id, tenant_id, idempotency_key, execution)
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (tenant_id, idempotency_key) DO UPDATE SET execution = nexus_executions.execution
@@ -105,6 +178,14 @@ export class PostgresExecutionStore {
       [record.execution_id, record.tenant_id, record.idempotency_key, record]
     );
     return structuredClone(result.rows[0].execution);
+  }
+
+  async #findByIdempotencyKey(queryable, tenantId, idempotencyKey) {
+    const result = await queryable.query(
+      'SELECT execution FROM nexus_executions WHERE tenant_id = $1 AND idempotency_key = $2',
+      [tenantId, idempotencyKey]
+    );
+    return result.rows[0] ? structuredClone(result.rows[0].execution) : null;
   }
 
   async ready() {
@@ -123,11 +204,7 @@ export class PostgresExecutionStore {
 
   async findByIdempotencyKey(tenantId, idempotencyKey) {
     await this.#ready;
-    const result = await this.#pool.query(
-      'SELECT execution FROM nexus_executions WHERE tenant_id = $1 AND idempotency_key = $2',
-      [tenantId, idempotencyKey]
-    );
-    return result.rows[0] ? structuredClone(result.rows[0].execution) : null;
+    return this.#findByIdempotencyKey(this.#pool, tenantId, idempotencyKey);
   }
 
   async close() {

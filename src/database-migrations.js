@@ -27,17 +27,29 @@ export async function runMigrations(pool, directory = migrationsDirectory) {
     }
 
     const sql = await fs.readFile(path.join(directory, file), 'utf8');
-    await pool.query('BEGIN');
+    const client = await pool.connect();
+    let transactionStarted = false;
     try {
-      await pool.query(sql);
-      await pool.query(
+      await client.query('BEGIN');
+      transactionStarted = true;
+      await client.query(sql);
+      await client.query(
         'INSERT INTO nexus_schema_migrations (version) VALUES ($1)',
         [version]
       );
-      await pool.query('COMMIT');
+      await client.query('COMMIT');
+      transactionStarted = false;
     } catch (error) {
-      await pool.query('ROLLBACK');
+      if (transactionStarted) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          throw new AggregateError([error, rollbackError], 'Database migration failed and rollback could not complete', { cause: error });
+        }
+      }
       throw error;
+    } finally {
+      client.release();
     }
   }
 }

@@ -21,6 +21,18 @@ See [docs/production-readiness-roadmap.md](docs/production-readiness-roadmap.md)
 
 The default Canon path is `../nexus-canon`. Set `NEXUS_CANON_PATH` when consuming a pinned checkout elsewhere. Set `NEXUS_DEV_TOKEN` for local authentication tests. Production validates bearer JWTs through the configured OIDC issuer, audience, and JWKS endpoint.
 
+## Container Image and Cloud Deployment Preparation
+
+With the sibling `nexus-canon` checkout available at release `1.3.0`, build the shared dev/QA image locally:
+
+```powershell
+npm run build:aca-image
+```
+
+This creates `nexus-platform:devqa` and packages the pinned Canon Digital Registrar manifest and authorization catalog required by runtime startup. The image can be used with Cloud Run or Azure Container Apps. It has been pushed to the existing Azure ACR; those Azure resources are being retained temporarily while the Google Cloud path is prepared.
+
+Google Cloud Run is the selected shared dev/QA target. See [the Google Cloud deployment guide](deploy/google-cloud/README.md) for the Artifact Registry, Cloud SQL, Secret Manager, and migration-gated rollout procedure. The guide is preparation only and does not provision Google Cloud resources. The previous Azure preparation is retained in [deploy/azure-container-apps/README.md](deploy/azure-container-apps/README.md) until the Google deployment is verified.
+
 ## Run
 
 ```powershell

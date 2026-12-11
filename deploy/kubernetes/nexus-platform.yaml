@@ -89,6 +89,11 @@ spec:
           configMap:
             name: nexus-canon-release
             optional: false
+            items:
+              - key: digital-registrar.json
+                path: 06-implementations/workers/digital-registrar.json
+              - key: authorization-permissions.json
+                path: 04-blueprint/schemas/authorization-permissions.json
 ---
 apiVersion: v1
 kind: Service
