@@ -1,0 +1,75 @@
+services:
+  app:
+    image: ${NEXUS_IMAGE:-nexus-platform:local}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}
+      NEXUS_CANON_PATH: /nexus-canon
+      NEXUS_CANON_RELEASE: ${NEXUS_CANON_RELEASE:?NEXUS_CANON_RELEASE is required}
+      NEXUS_OIDC_ISSUER: ${NEXUS_OIDC_ISSUER:?NEXUS_OIDC_ISSUER is required}
+      NEXUS_OIDC_AUDIENCE: ${NEXUS_OIDC_AUDIENCE:?NEXUS_OIDC_AUDIENCE is required}
+      NEXUS_OIDC_JWKS_URL: ${NEXUS_OIDC_JWKS_URL:?NEXUS_OIDC_JWKS_URL is required}
+      NEXUS_AUTHORIZATION_REGISTRY: ${NEXUS_AUTHORIZATION_REGISTRY:?NEXUS_AUTHORIZATION_REGISTRY is required}
+    volumes:
+      - ${NEXUS_CANON_HOST_PATH:?NEXUS_CANON_HOST_PATH is required}:/nexus-canon:ro
+    expose:
+      - "3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-c", "npm run db:migrate && node src/server.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - nexus-postgres-data:/var/lib/postgresql/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  nexus-postgres-data:
+  caddy-data:
+  caddy-config:

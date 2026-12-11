@@ -6,12 +6,12 @@ This document describes what remains before the entire Nexus platform, rather th
 
 The Canon is the contract and governance source of truth. `nexus-platform` is the executable runtime. The current runtime is a validated first vertical slice, not the complete platform.
 
-## Current Environment Strategy (2026-11-19)
+## Current Environment Strategy (2026-12-11)
 
 - Use Docker Compose with disposable PostgreSQL state and pinned Canon `1.3.0` for daily development and local integration testing.
-- Google Cloud Run with Artifact Registry is the selected shared development and QA target, with Cloud SQL for PostgreSQL and Secret Manager. `africa-south1` (Johannesburg) is the proposed region; confirm product/tier availability and current prices in the selected Google Cloud project before provisioning. The rollout is migration-gated, uses dedicated service identities, Cloud SQL connector sockets, Secret Manager references, and a scale-to-zero Cloud Run service.
-- The production target remains undecided within Google Cloud. Evaluate Cloud Run versus GKE only after dev/QA requirements and operational evidence are established; do not carry forward the previous AKS recommendation.
-- Azure resources remain provisioned temporarily while the Google path is prepared: resource group `rg-nexus-devqa`, Basic ACR in South Africa North, and the pushed `nexus-platform:devqa` image. Keep them until Google deployment is verified, then obtain explicit approval before cleanup. The user's Google project/billing is reported ready, but Google credit balance and expiry have not been verified. Budget alerts do not cap spending, and Cloud SQL compute incurs charges while running.
+- Use a Linux VPS as the next deployment target. The `deploy/vps/` profile uses Docker Compose, private application/PostgreSQL networking, Caddy TLS termination, a migration-gated application start, and systemd supervision.
+- The VPS profile is locally validated offline only. A live VPS still requires DNS/TLS, firewall, authenticated runtime, backup/restore, restart recovery, resource monitoring, and deployment smoke evidence.
+- The existing Google Cloud and Azure profiles remain historical preparation artifacts and are not the active deployment path.
 
 ## Execution Workflow
 

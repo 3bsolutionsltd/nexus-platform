@@ -134,9 +134,11 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Provision a Basic Azure Container Registry in South Africa North and push the ACA-targeted `nexus-platform:devqa` image; registry `nexusdevqa-gncbh7fcdva6h0es.azurecr.io` reports successful image digest `sha256:e430cb3fbd496cee06918c4229f8f28c83a9c5d5f9c68193ed12604058bda0b3`.
 - [x] Prepare and locally validate the parameterized ACA runtime and manual migration Job template; Bicep and example parameters compile and focused configuration tests pass 5/5. The runtime stays excluded by default until migration success; this is configuration evidence only.
 - [x] Prepare a Google Cloud Run dev/QA deployment runbook covering Artifact Registry, Cloud SQL, Secret Manager, least-privilege service identities, scale-to-zero, cost controls, and migration-gated rollout; four focused configuration checks pass. No Google Cloud resources were provisioned.
-- [ ] Verify Google Cloud project billing/credit and `africa-south1` service/SKU availability; provision Cloud SQL and Secret Manager only after reviewing costs, then run the migration Job before deploying Cloud Run.
+- [x] Prepare a VPS deployment profile with production Compose, private application/PostgreSQL ports, Caddy TLS termination, migration-gated startup, systemd supervision, and an offline verifier plus focused tests.
+- [ ] Deploy the VPS profile and verify DNS/TLS, firewall/private-port rules, authenticated application behavior, migration startup, restart recovery, and resource monitoring.
+- [ ] Execute encrypted off-host PostgreSQL backup/restore and record recovery-time and data-loss evidence.
 - [x] Provide recovery runbook, validate CycloneDX SBOM generation for `nexus-platform` `0.1.0` (CycloneDX 1.5, 31 components), AMIS certification, and release gate.
-- [ ] Verify Google Cloud Run startup, authenticated app behavior, multi-instance operation, ingress, and failure recovery in the approved dev/QA project.
+- [ ] Verify multi-instance operation, distributed ownership, ingress, and failure recovery on the approved VPS topology.
 - [ ] Add ingress/TLS, secret management, distributed rate limiting, network policy, and scaling.
 - [ ] Add dashboards, alerts, redaction, SLOs, audit export, and distributed traces.
 - [ ] Add backup/restore, PITR, HA, and recovery exercise evidence.
@@ -170,4 +172,4 @@ This checklist tracks verified runtime capability separately from remaining plat
 
 ## Current Next Slice
 
-- [ ] Exercise an external authorization provider in a deployed environment and complete distributed token-revocation lease monitoring, failover, and managed deployment evidence; local adapter contract and failure evidence are complete, but no deployed provider availability, multi-instance monitoring, or failover exercise is verified.
+- [ ] Deploy the VPS profile and complete the first live smoke, restart, backup/restore, and external authorization-provider checks; local profile validation is complete, but no live VPS evidence is verified.

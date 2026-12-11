@@ -1,0 +1,16 @@
+[Unit]
+Description=Nexus Platform VPS runtime
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/nexus-platform
+ExecStart=/usr/bin/docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f deploy/vps/docker-compose.yml --env-file deploy/vps/.env down
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

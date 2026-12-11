@@ -1,14 +1,13 @@
 # Nexus Platform Next-Session Hand-off
 
-## Current Session Status (2026-11-19)
+## Current Session Status (2026-12-11)
 
 The latest discussion separates product development from production deployment:
 
 - Local development and integration testing should continue to use Docker Compose with disposable PostgreSQL state and the pinned Canon `1.3.0` release.
-- Google Cloud Run with Artifact Registry is the selected shared dev/QA target, using Cloud SQL for PostgreSQL and Secret Manager. The proposed region is `africa-south1` (Johannesburg), subject to confirming product/tier availability and pricing in the user's project. The GCP production target is undecided; do not assume GKE until requirements warrant it.
-- Google Cloud account/billing setup is reported ready, but credit balance and expiry have not been verified. `gcloud` is not installed on this workstation. No Google Cloud resources have been created.
-- Existing Azure resources are intentionally retained until Google is verified: `rg-nexus-devqa`, Basic ACR `nexusdevqa-gncbh7fcdva6h0es.azurecr.io`, and image digest `sha256:e430cb3fbd496cee06918c4229f8f28c83a9c5d5f9c68193ed12604058bda0b3`. Azure cleanup requires explicit user approval; the $50 budget is an alert, not a spending cap.
-- The local Google Cloud deployment runbook is in `deploy/google-cloud/README.md`. It defines a single-run/no-retry migration Job, Secret Manager references, Cloud SQL connector access, dedicated service identities, and a scale-to-zero Cloud Run service. This is preparation only; cost, region/SKU availability, database migrations, IAM, ingress, runtime behavior, and failover have not been verified in Google Cloud.
+- A Linux VPS is now the active deployment target. The local profile is in `deploy/vps/README.md` and uses Docker Compose, Caddy TLS, private app/PostgreSQL networking, migration-gated startup, and systemd supervision.
+- `npm run verify:vps` and the four focused VPS deployment tests pass. No live VPS deployment, DNS/TLS check, backup/restore exercise, or restart/failover smoke test has been run.
+- Google Cloud and Azure deployment artifacts remain historical preparation work and are not the active readiness path.
 
 ### Current Evidence Position
 
@@ -20,6 +19,8 @@ The latest discussion separates product development from production deployment:
 - Local authorization-provider, token-revocation lease, webhook replay, encrypted inbound webhook, queue-recovery, and sector-worker evidence remains local or in-process evidence. It does not establish managed provider availability, distributed monitoring, failover, or production deployment readiness.
 
 The historical verification notes below are retained for traceability. This section and the roadmap's current next-slice section govern continuation decisions.
+
+Latest VPS preparation evidence (2026-12-11): `deploy/vps/` provides a production Compose profile with private application and PostgreSQL ports, Caddy TLS termination, migration-gated startup, hardened application settings, and systemd supervision. `npm run verify:vps` and four focused VPS deployment tests pass. No live VPS deployment, DNS/TLS check, backup/restore exercise, restart recovery, resource monitoring, or external provider availability is verified.
 
 ## Repository Boundary
 
@@ -55,6 +56,7 @@ npm test
 npm run test:postgres
 npm run verify:container
 npm run verify:kubernetes
+npm run verify:vps
 npm run certify:amis
 npm run release:check
 npm audit --audit-level=high
