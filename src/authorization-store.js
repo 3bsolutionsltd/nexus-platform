@@ -135,7 +135,7 @@ export class PostgresAuthorizationAssignmentStore {
          AND principal_type = $3
          AND (institution_id IS NULL OR institution_id = $4)
          AND canon_release = $5
-       ORDER BY role_id, institution_id NULLS FIRST`,
+       ORDER BY institution_id NULLS FIRST, role_id`,
       [tenantId.trim(), subject.trim(), principalType, institutionId === undefined ? null : institutionId, this.#canonRelease]
     );
     return {
