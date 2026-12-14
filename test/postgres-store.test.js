@@ -7,6 +7,7 @@ import pg from 'pg';
 import test from 'node:test';
 import { runMigrations } from '../src/database-migrations.js';
 import { PostgresExecutionStore } from '../src/execution-store.js';
+import { PostgresAuthorizationAssignmentStore } from '../src/authorization-store.js';
 import { PostgresCapacityRegistry } from '../src/capacity-registry.js';
 import { PostgresCommunicationCircuitBreaker } from '../src/communication-circuit-breaker.js';
 import { PostgresCommunicationHistoryStore, PostgresCommunicationRateLimiter, PostgresCommunicationWebhookReplayStore } from '../src/communication-store.js';
@@ -20,6 +21,67 @@ import { PostgresWorkflowTimerStore } from '../src/workflow-timer-store.js';
 import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
 
 const connectionString = process.env.DATABASE_URL;
+
+test('postgres authorization assignment store preserves tenant and institution scope', { skip: !connectionString }, async () => {
+  const store = new PostgresAuthorizationAssignmentStore({
+    connectionString,
+    canonRelease: '1.3.0'
+  });
+  const subject = `subject-${crypto.randomUUID()}`;
+
+  try {
+    await store.assign({
+      tenantId: 'TNT-PLT00001',
+      principalType: 'human',
+      subject,
+      roleId: 'tenant-operator',
+      assignedBy: 'governance-test'
+    });
+    await store.assign({
+      tenantId: 'TNT-PLT00001',
+      institutionId: 'institution-a',
+      principalType: 'human',
+      subject,
+      roleId: 'institution-operator',
+      assignedBy: 'governance-test'
+    });
+    await store.assign({
+      tenantId: 'TNT-PLT00002',
+      principalType: 'human',
+      subject,
+      roleId: 'other-tenant-role',
+      assignedBy: 'governance-test'
+    });
+
+    const tenantAssignments = await store.resolveAssignments({
+      tenant_id: 'TNT-PLT00001',
+      principal_type: 'human',
+      subject
+    });
+    assert.deepEqual(tenantAssignments.assignments.map(assignment => assignment.role_id), ['tenant-operator']);
+
+    const institutionAssignments = await store.resolveAssignments({
+      tenant_id: 'TNT-PLT00001',
+      institution_id: 'institution-a',
+      principal_type: 'human',
+      subject
+    });
+    assert.deepEqual(institutionAssignments.assignments.map(assignment => assignment.role_id), ['tenant-operator', 'institution-operator']);
+
+    const otherTenantAssignments = await store.resolveAssignments({
+      tenant_id: 'TNT-PLT00002',
+      principal_type: 'human',
+      subject
+    });
+    assert.deepEqual(otherTenantAssignments.assignments.map(assignment => assignment.role_id), ['other-tenant-role']);
+    await assert.rejects(
+      () => store.assign({ tenantId: 'pilot-tenant', principalType: 'human', subject, roleId: 'invalid', assignedBy: 'governance-test' }),
+      /tenantId must match TNT-XXXXXXXX/
+    );
+  } finally {
+    await store.close();
+  }
+});
 
 test('postgres migrations roll back DDL when the migration ledger insert fails', { skip: !connectionString }, async () => {
   const pool = new pg.Pool({ connectionString, max: 3 });

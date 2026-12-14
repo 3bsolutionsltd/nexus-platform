@@ -32,6 +32,7 @@ The Digital Registrar slice currently provides:
 - Enrollment dispatch and human escalation.
 - PostgreSQL execution persistence with tenant-scoped idempotency.
 - Versioned PostgreSQL migrations `001` through `019`, with live verification now covering migration `019` and the Communication webhook replay store.
+- Phase 2 governance preparation now includes forward-only migration `020` and a PostgreSQL-backed role-assignment resolver; migrated-database execution and assignment mutation audit trails remain open.
 - Tenant-scoped audit retrieval.
 - `/health` liveness and `/ready` persistence readiness probes.
 - Request IDs and structured HTTP logs.
