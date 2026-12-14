@@ -51,7 +51,7 @@ export class PostgresAuthorizationAssignmentStore {
     await this.#pool.query('SELECT 1 FROM nexus_authorization_role_assignments LIMIT 1');
   }
 
-  async assign({ tenantId, institutionId = null, principalType, subject, roleId, assignedBy }) {
+  async assign({ tenantId, institutionId = null, principalType, subject, roleId, assignedBy, reason, traceId }) {
     validateAssignment({
       tenantId,
       institutionId,
@@ -61,32 +61,58 @@ export class PostgresAuthorizationAssignmentStore {
       canonRelease: this.#canonRelease,
       assignedBy
     });
+    requireText(reason, 'reason');
+    requireText(traceId, 'traceId');
     await this.#ready;
-    const result = await this.#pool.query(
-      `INSERT INTO nexus_authorization_role_assignments
-       (assignment_id, tenant_id, institution_id, principal_type, subject, role_id, canon_release, assigned_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT DO NOTHING
-       RETURNING assignment_id, tenant_id, institution_id, principal_type, subject, role_id, canon_release, assigned_by, assigned_at`,
-      [
-        randomUUID(),
-        tenantId.trim(),
-        institutionId === null ? null : institutionId.trim(),
-        principalType,
-        subject.trim(),
-        roleId.trim(),
-        this.#canonRelease,
-        assignedBy.trim()
-      ]
-    );
-    if (result.rows[0]) {
-      return result.rows[0];
+    const client = await this.#pool.connect();
+    let transactionStarted = false;
+    try {
+      await client.query('BEGIN');
+      transactionStarted = true;
+      const assignmentId = randomUUID();
+      const result = await client.query(
+        `INSERT INTO nexus_authorization_role_assignments
+         (assignment_id, tenant_id, institution_id, principal_type, subject, role_id, canon_release, assigned_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT DO NOTHING
+         RETURNING assignment_id, tenant_id, institution_id, principal_type, subject, role_id, canon_release, assigned_by, assigned_at`,
+        [
+          assignmentId,
+          tenantId.trim(),
+          institutionId === null ? null : institutionId.trim(),
+          principalType,
+          subject.trim(),
+          roleId.trim(),
+          this.#canonRelease,
+          assignedBy.trim()
+        ]
+      );
+      if (result.rows[0]) {
+        await client.query(
+          `INSERT INTO nexus_authorization_assignment_events
+           (event_id, assignment_id, tenant_id, event_type, actor_subject, reason, trace_id)
+           VALUES ($1, $2, $3, 'assigned', $4, $5, $6)`,
+          [randomUUID(), assignmentId, tenantId.trim(), assignedBy.trim(), reason.trim(), traceId.trim()]
+        );
+        await client.query('COMMIT');
+        transactionStarted = false;
+        return result.rows[0];
+      }
+      const existing = await this.#findAssignment(client, { tenantId, institutionId, principalType, subject, roleId });
+      await client.query('COMMIT');
+      transactionStarted = false;
+      if (!existing) {
+        throw new Error('Authorization assignment could not be stored');
+      }
+      return existing;
+    } catch (error) {
+      if (transactionStarted) {
+        await client.query('ROLLBACK').catch(() => {});
+      }
+      throw error;
+    } finally {
+      client.release();
     }
-    const existing = await this.#findAssignment({ tenantId, institutionId, principalType, subject, roleId });
-    if (!existing) {
-      throw new Error('Authorization assignment could not be stored');
-    }
-    return existing;
   }
 
   async resolveAssignments({ tenant_id: tenantId, institution_id: institutionId = null, principal_type: principalType, subject }) {
@@ -120,8 +146,8 @@ export class PostgresAuthorizationAssignmentStore {
     };
   }
 
-  async #findAssignment({ tenantId, institutionId, principalType, subject, roleId }) {
-    const result = await this.#pool.query(
+  async #findAssignment(queryable, { tenantId, institutionId, principalType, subject, roleId }) {
+    const result = await queryable.query(
       `SELECT assignment_id, tenant_id, institution_id, principal_type, subject, role_id, canon_release, assigned_by, assigned_at
        FROM nexus_authorization_role_assignments
        WHERE tenant_id = $1

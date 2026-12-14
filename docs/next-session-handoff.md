@@ -52,6 +52,8 @@ Latest Phase 1 audit-read & CI verification (2026-12-14): hardened `GET /v1/exec
 
 Latest Phase 2 governance preparation (2026-12-14): added migration `020_create_nexus_authorization_role_assignments.sql` and `PostgresAuthorizationAssignmentStore` with tenant-format, principal-type, Canon-release, and institution-scoped resolution checks. The focused PostgreSQL test is present but skipped because `DATABASE_URL` is unavailable in this workstation session; no live PostgreSQL migration or governance assignment evidence is claimed.
 
+Latest Phase 2 audit hardening (2026-12-14): added migration `021_create_nexus_authorization_assignment_events.sql` and made new assignment creation transactionally record an immutable `assigned` event with actor, reason, trace ID, and timestamp. The focused PostgreSQL test remains skipped because `DATABASE_URL` is unavailable; migration application, rollback, and live assignment/event evidence remain open.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.

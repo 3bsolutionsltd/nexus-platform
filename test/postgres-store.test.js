@@ -35,7 +35,9 @@ test('postgres authorization assignment store preserves tenant and institution s
       principalType: 'human',
       subject,
       roleId: 'tenant-operator',
-      assignedBy: 'governance-test'
+      assignedBy: 'governance-test',
+      reason: 'initial tenant operator assignment',
+      traceId: `trace-${crypto.randomUUID()}`
     });
     await store.assign({
       tenantId: 'TNT-PLT00001',
@@ -43,14 +45,18 @@ test('postgres authorization assignment store preserves tenant and institution s
       principalType: 'human',
       subject,
       roleId: 'institution-operator',
-      assignedBy: 'governance-test'
+      assignedBy: 'governance-test',
+      reason: 'institution operator assignment',
+      traceId: `trace-${crypto.randomUUID()}`
     });
     await store.assign({
       tenantId: 'TNT-PLT00002',
       principalType: 'human',
       subject,
       roleId: 'other-tenant-role',
-      assignedBy: 'governance-test'
+      assignedBy: 'governance-test',
+      reason: 'other tenant isolation assignment',
+      traceId: `trace-${crypto.randomUUID()}`
     });
 
     const tenantAssignments = await store.resolveAssignments({
@@ -75,8 +81,12 @@ test('postgres authorization assignment store preserves tenant and institution s
     });
     assert.deepEqual(otherTenantAssignments.assignments.map(assignment => assignment.role_id), ['other-tenant-role']);
     await assert.rejects(
-      () => store.assign({ tenantId: 'pilot-tenant', principalType: 'human', subject, roleId: 'invalid', assignedBy: 'governance-test' }),
+      () => store.assign({ tenantId: 'pilot-tenant', principalType: 'human', subject, roleId: 'invalid', assignedBy: 'governance-test', reason: 'invalid', traceId: 'invalid' }),
       /tenantId must match TNT-XXXXXXXX/
+    );
+    await assert.rejects(
+      () => store.assign({ tenantId: 'TNT-PLT00001', principalType: 'human', subject, roleId: 'missing-audit', assignedBy: 'governance-test', reason: '', traceId: 'trace-invalid' }),
+      /reason must be a non-empty string/
     );
   } finally {
     await store.close();
