@@ -56,6 +56,8 @@ Latest Phase 2 audit hardening (2026-12-14): added migration `021_create_nexus_a
 
 Latest Phase 2 composition verification (2026-12-14): production registrar composition now constructs the PostgreSQL assignment store and validated Canon assignment-provider boundary when `DATABASE_URL` is configured, awaits store readiness, and closes it during service shutdown. The static authorization registry remains the separate worker/owner dispatch-governance boundary. Local composition coverage passes 48 authorization tests; real migrated-database execution and live governance evidence remain open.
 
+Latest Phase 2 onboarding preparation (2026-12-14): added migration `022_create_nexus_organization_institutions.sql` and `PostgresOrganizationStore` for tenant organization records, development/pilot/production environment states, institution records linked to tenants, and immutable onboarding creation events. The PostgreSQL test is present but skipped because `DATABASE_URL` is unavailable; no live migration, onboarding, or cross-tenant evidence is claimed.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.

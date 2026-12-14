@@ -168,7 +168,7 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Inject an assignment-provider outage and verify fail-closed recovery on the next authorization request.
 - [x] Reject malformed assignment-provider authorization input before transport with a fail-closed contract error.
 - [x] Verify registrar composition uses the assignment provider for role resolution while retaining the authorization registry for dispatch governance.
-- [ ] Implemented forward-only PostgreSQL role-assignment and immutable assignment-event tables in migrations `020` and `021`, with transactional actor/reason/trace recording; tenant/institution integration evidence remains pending until PostgreSQL tests run against the migrated schema.
+- [ ] Implemented forward-only PostgreSQL role-assignment, immutable assignment-event, and organization/institution onboarding tables in migrations `020` through `022`, with transactional actor/reason/trace recording; tenant/isolation integration evidence remains pending until PostgreSQL tests run against the migrated schema.
 - [ ] Add contract, provider authorization, concurrency, load, failure-injection, security, and deployment smoke tests.
   - [x] Verify locally executable OpenAPI/JSON Schema contract tests, 8-way concurrent idempotent dispatch convergence, 24-request 3-tenant burst isolation, `503` readiness/revocation failure injection, and payload/JWT/spoofed-header security boundaries (`186/186` runtime tests); target-environment deployment smoke tests remain open.
 

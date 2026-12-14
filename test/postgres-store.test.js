@@ -8,6 +8,7 @@ import test from 'node:test';
 import { runMigrations } from '../src/database-migrations.js';
 import { PostgresExecutionStore } from '../src/execution-store.js';
 import { PostgresAuthorizationAssignmentStore } from '../src/authorization-store.js';
+import { PostgresOrganizationStore } from '../src/organization-store.js';
 import { PostgresCapacityRegistry } from '../src/capacity-registry.js';
 import { PostgresCommunicationCircuitBreaker } from '../src/communication-circuit-breaker.js';
 import { PostgresCommunicationHistoryStore, PostgresCommunicationRateLimiter, PostgresCommunicationWebhookReplayStore } from '../src/communication-store.js';
@@ -21,6 +22,49 @@ import { PostgresWorkflowTimerStore } from '../src/workflow-timer-store.js';
 import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
 
 const connectionString = process.env.DATABASE_URL;
+
+test('postgres organization store isolates institutions by tenant and audits onboarding mutations', { skip: !connectionString }, async () => {
+  const store = new PostgresOrganizationStore({ connectionString });
+  const tenantId = `TNT-${crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+  const institutionId = `institution-${crypto.randomUUID()}`;
+  const actor = `governance-${crypto.randomUUID()}`;
+  try {
+    const organization = await store.createOrganization({
+      tenantId,
+      organizationName: 'Governance Test Organization',
+      environment: 'pilot',
+      createdBy: actor,
+      reason: 'create pilot organization',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(organization.tenant_id, tenantId);
+    assert.equal(organization.status, 'onboarding');
+    const institution = await store.createInstitution({
+      tenantId,
+      institutionId,
+      institutionName: 'Test Institution',
+      createdBy: actor,
+      reason: 'create institution',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(institution.tenant_id, tenantId);
+    assert.deepEqual((await store.listInstitutions(tenantId)).map(item => item.institution_id), [institutionId]);
+    assert.equal(await store.getOrganization('TNT-PLT00002'), null);
+    await assert.rejects(
+      () => store.createOrganization({
+        tenantId: 'pilot-tenant',
+        organizationName: 'Invalid',
+        environment: 'pilot',
+        createdBy: actor,
+        reason: 'invalid',
+        traceId: 'invalid'
+      }),
+      /tenantId must match TNT-XXXXXXXX/
+    );
+  } finally {
+    await store.close();
+  }
+});
 
 test('postgres authorization assignment store preserves tenant and institution scope', { skip: !connectionString }, async () => {
   const store = new PostgresAuthorizationAssignmentStore({
