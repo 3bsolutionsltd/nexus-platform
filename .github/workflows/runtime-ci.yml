@@ -73,10 +73,13 @@ jobs:
       - name: Validate Kubernetes deployment profile
         run: npm run verify:kubernetes
 
+      - name: Validate VPS deployment profile
+        run: npm run verify:vps
+
       - name: Generate and verify CycloneDX SBOM
         run: |
           mkdir -p artifacts
-          npm run release:sbom > artifacts/nexus-platform-sbom.cdx.json
+          npm run --silent release:sbom > artifacts/nexus-platform-sbom.cdx.json
           node -e "const fs = require('node:fs'); const sbom = JSON.parse(fs.readFileSync('artifacts/nexus-platform-sbom.cdx.json', 'utf8')); if (sbom.bomFormat !== 'CycloneDX' || !Array.isArray(sbom.components) || sbom.components.length === 0) { throw new Error('Invalid CycloneDX SBOM output'); } console.log('CycloneDX SBOM verified:', sbom.specVersion, 'components:', sbom.components.length);"
 
       - name: Upload CycloneDX SBOM artifact

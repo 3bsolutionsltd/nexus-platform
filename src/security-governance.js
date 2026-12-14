@@ -66,5 +66,28 @@ export function createSecurityGovernanceMiddleware({ authorizationRegistry, exec
     return authentication.ok && hasPermission(authentication, PERMISSIONS.executionRead);
   }
 
-  return { authorizeDispatch, canReadExecution, validateDispatchContext };
+  function authorizeExecutionRead(headers, authentication) {
+    if (!authentication.ok) {
+      return { error_code: 'AUTHENTICATION_REQUIRED', message: 'A valid bearer token is required.', statusCode: 401 };
+    }
+    if (!canReadExecution(authentication)) {
+      return { error_code: 'PERMISSION_DENIED', message: 'EXECUTION_READ_PERMISSION_REQUIRED', statusCode: 403 };
+    }
+    const headerTenant = typeof headers['x-nexus-tenant-id'] === 'string' ? headers['x-nexus-tenant-id'].trim() : '';
+    const trustedTenant = typeof authentication.tenantId === 'string' ? authentication.tenantId.trim() : '';
+
+    if (authentication.production && !trustedTenant) {
+      return { error_code: 'PERMISSION_DENIED', message: 'TENANT_CLAIM_REQUIRED', statusCode: 403 };
+    }
+    if (trustedTenant && headerTenant && headerTenant !== trustedTenant) {
+      return { error_code: 'PERMISSION_DENIED', message: 'Tenant claim does not match the requested tenant.', statusCode: 403 };
+    }
+    const tenantId = authentication.production ? trustedTenant : (trustedTenant || headerTenant);
+    if (!tenantId) {
+      return { error_code: 'PERMISSION_DENIED', message: 'Tenant header is required.', statusCode: 403 };
+    }
+    return { tenantId };
+  }
+
+  return { authorizeDispatch, authorizeExecutionRead, canReadExecution, validateDispatchContext };
 }

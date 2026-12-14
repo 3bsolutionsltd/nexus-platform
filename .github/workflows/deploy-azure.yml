@@ -66,7 +66,7 @@ jobs:
           npm run certify:fleet
           npm run verify:kubernetes
           mkdir -p artifacts
-          npm run release:sbom > artifacts/nexus-platform-sbom.cdx.json
+          npm run --silent release:sbom > artifacts/nexus-platform-sbom.cdx.json
 
       - name: Azure OIDC login
         uses: azure/login@v2

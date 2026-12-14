@@ -325,6 +325,10 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     return securityGovernance.canReadExecution(authentication);
   }
 
+  function authorizeExecutionRead(headers, authentication) {
+    return securityGovernance.authorizeExecutionRead(headers, authentication);
+  }
+
   async function ready() {
     await executionStore.ready();
     await activeRevocationStore?.ready();
@@ -344,7 +348,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     await activeRevocationStore?.close();
   }
 
-  return { authenticate, authenticateRequest, canReadExecution, dispatch, getExecution, revokeToken, ready, close };
+  return { authenticate, authenticateRequest, authorizeExecutionRead, canReadExecution, dispatch, getExecution, revokeToken, ready, close };
 }
 
 export { EXECUTING_WORKER, manifest };

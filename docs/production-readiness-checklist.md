@@ -176,3 +176,5 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Complete the first live AWS VPS smoke, authenticated Digital Registrar dispatch, encrypted off-host backup, isolated restore, and Session Manager access checks.
 - [ ] Verify the scheduled backup after a timer-fired run and add restart/resource monitoring evidence.
 - [ ] Add and live-test the `nexus:execution:read` audit permission, then prioritize monitoring/alerting and institution-managed authorization.
+- [x] Harden production `nexus:execution:read` authorization (`authorizeExecutionRead` requiring verified `tenant_id` claim before execution lookup), add the `verify:live-audit` smoke/isolation CLI, Prometheus alert baseline (`deploy/vps/prometheus-alerts.yml`), and Phase 1 SLO/verification runbook (`docs/phase-1-slo-and-verification.md`), verified across 206 passing runtime tests.
+- [ ] Run `npm run verify:live-audit` against the live AWS/VPS deployment with Cognito dispatch and audit-read tokens, verify app/PostgreSQL restart recovery and timer-fired backups, and record observed RTO/RPO and alerting evidence.

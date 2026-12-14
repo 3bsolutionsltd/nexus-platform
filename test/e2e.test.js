@@ -1062,3 +1062,122 @@ test('security boundaries reject oversized bodies, forged bearer tokens, and hea
     await prodService.close();
   }
 });
+
+test('production execution audit endpoint enforces nexus:execution:read, verified tenant claims, and cross-tenant isolation', async () => {
+  const { MemoryAuthorizationRegistry } = await import('../src/authorization.js');
+  const prodService = createRegistrarService({
+    environment: 'production',
+    executionStore: new MemoryExecutionStore(),
+    authorizationRegistry: new MemoryAuthorizationRegistry({
+      workers: [{ tenantId: 'TNT-AMIS0001', workerRoleId: EXECUTING_WORKER, subject: 'worker-prod-001' }],
+      owners: [{ tenantId: 'TNT-AMIS0001', ownerId: 'HUM-AMIS-ACADEMIC-HEAD' }],
+      roles: [{ tenantId: 'TNT-AMIS0001', principalType: 'human', subject: 'role-auditor-001', roleId: 'nexus:role:tenant-operator' }]
+    }),
+    identityProvider: {
+      async verify(token) {
+        if (token === 'dispatch-only-jwt') {
+          return {
+            sub: 'worker-prod-001',
+            tenant_id: 'TNT-AMIS0001',
+            worker_role_id: EXECUTING_WORKER,
+            human_owner_id: 'HUM-AMIS-ACADEMIC-HEAD',
+            nexus_principal_type: 'digital_worker',
+            nexus_permissions: ['nexus:dispatch']
+          };
+        }
+        if (token === 'human-audit-jwt') {
+          return {
+            sub: 'human-auditor-001',
+            tenant_id: 'TNT-AMIS0001',
+            nexus_principal_type: 'human',
+            nexus_permissions: ['nexus:execution:read']
+          };
+        }
+        if (token === 'role-audit-jwt') {
+          return {
+            sub: 'role-auditor-001',
+            tenant_id: 'TNT-AMIS0001',
+            nexus_principal_type: 'human',
+            nexus_roles: ['nexus:role:tenant-operator']
+          };
+        }
+        if (token === 'missing-tenant-audit-jwt') {
+          return {
+            sub: 'unscoped-auditor-001',
+            nexus_principal_type: 'human',
+            nexus_permissions: ['nexus:execution:read']
+          };
+        }
+        if (token === 'other-tenant-audit-jwt') {
+          return {
+            sub: 'other-auditor-001',
+            tenant_id: 'TNT-OTHER999',
+            nexus_principal_type: 'human',
+            nexus_permissions: ['nexus:execution:read']
+          };
+        }
+        throw new Error('invalid token');
+      }
+    }
+  });
+  const prodServer = createServer({ service: prodService });
+  await new Promise(resolve => prodServer.listen(0, resolve));
+  const prodUrl = `http://127.0.0.1:${prodServer.address().port}`;
+
+  try {
+    const dispatchRes = await fetch(`${prodUrl}/v1/orchestration/dispatch`, {
+      method: 'POST',
+      headers: { ...headers, authorization: 'Bearer dispatch-only-jwt' },
+      body: JSON.stringify({
+        worker_role_id: EXECUTING_WORKER,
+        confidence_threshold: 0.95,
+        payload: { request_id: 'REQ-AUDIT-PROD-1', student_id: 'STU-AUDIT-1', program_code: 'BSC-CS', course_code: 'CSC-101' }
+      })
+    });
+    assert.equal(dispatchRes.status, 200);
+    const { execution_id: executionId } = await dispatchRes.json();
+
+    const unauthenticated = await fetch(`${prodUrl}/v1/executions/${executionId}`);
+    assert.equal(unauthenticated.status, 401);
+    assert.equal((await unauthenticated.json()).error_code, 'AUTHENTICATION_REQUIRED');
+
+    const dispatchTokenAudit = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer dispatch-only-jwt', 'x-nexus-tenant-id': 'TNT-AMIS0001' }
+    });
+    assert.equal(dispatchTokenAudit.status, 403);
+    assert.equal((await dispatchTokenAudit.json()).message, 'EXECUTION_READ_PERMISSION_REQUIRED');
+
+    const missingTenantClaim = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer missing-tenant-audit-jwt', 'x-nexus-tenant-id': 'TNT-AMIS0001' }
+    });
+    assert.equal(missingTenantClaim.status, 403);
+    assert.equal((await missingTenantClaim.json()).message, 'TENANT_CLAIM_REQUIRED');
+
+    const humanAudit = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer human-audit-jwt', 'x-nexus-tenant-id': 'TNT-AMIS0001' }
+    });
+    assert.equal(humanAudit.status, 200);
+    assert.equal((await humanAudit.json()).execution_id, executionId);
+
+    const roleAudit = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer role-audit-jwt' }
+    });
+    assert.equal(roleAudit.status, 200);
+    assert.equal((await roleAudit.json()).tenant_id, 'TNT-AMIS0001');
+
+    const headerMismatch = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer human-audit-jwt', 'x-nexus-tenant-id': 'TNT-OTHER999' }
+    });
+    assert.equal(headerMismatch.status, 403);
+    assert.equal((await headerMismatch.json()).error_code, 'PERMISSION_DENIED');
+
+    const crossTenantAudit = await fetch(`${prodUrl}/v1/executions/${executionId}`, {
+      headers: { authorization: 'Bearer other-tenant-audit-jwt', 'x-nexus-tenant-id': 'TNT-OTHER999' }
+    });
+    assert.equal(crossTenantAudit.status, 404);
+    assert.equal((await crossTenantAudit.json()).error_code, 'EXECUTION_NOT_FOUND');
+  } finally {
+    await new Promise((resolve, reject) => prodServer.close(error => error ? reject(error) : resolve()));
+    await prodService.close();
+  }
+});

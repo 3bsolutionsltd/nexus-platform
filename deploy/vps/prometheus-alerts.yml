@@ -1,0 +1,47 @@
+groups:
+  - name: nexus_platform_runtime_alerts
+    rules:
+      - alert: NexusRuntimeDown
+        expr: up{job="nexus-platform"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nexus Platform runtime scrape target is down"
+          description: "Prometheus cannot scrape /metrics from the Nexus Platform runtime for over 1 minute."
+
+      - alert: NexusHighHttpErrorRatio
+        expr: >
+          (
+            sum(rate(nexus_http_errors_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(nexus_http_requests_total[5m])), 1e-6)
+          ) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nexus Platform 5xx HTTP error rate exceeds 2%"
+          description: "5xx responses exceeded 2% of HTTP requests over a 5-minute window."
+
+      - alert: NexusHighRequestLatencyP95
+        expr: >
+          histogram_quantile(
+            0.95,
+            sum(rate(nexus_http_request_duration_ms_bucket[5m])) by (le)
+          ) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nexus Platform HTTP p95 latency exceeds 1000ms"
+          description: "95th percentile HTTP request duration exceeded 1000ms over 5 minutes."
+
+      - alert: NexusRevocationCleanupErrors
+        expr: increase(nexus_token_revocation_retention_cleanup_errors_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nexus token-revocation cleanup errors detected"
+          description: "At least one background token-revocation retention cleanup failure occurred in the last 15 minutes."

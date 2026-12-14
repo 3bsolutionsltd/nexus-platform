@@ -217,25 +217,35 @@ export function createServer({ service = null, knowledgeEmbeddingProvider = null
       }
       if (request.method === 'GET' && request.url.startsWith('/v1/executions/')) {
         const authentication = await activeService.authenticateRequest(request.headers);
-        if (!authentication.ok) {
-          sendJson(response, 401, { error_code: 'AUTHENTICATION_REQUIRED', message: 'A valid bearer token is required.', escalation_required: false });
+        const authorization = typeof activeService.authorizeExecutionRead === 'function'
+          ? activeService.authorizeExecutionRead(request.headers, authentication)
+          : (() => {
+              if (!authentication.ok) {
+                return { error_code: 'AUTHENTICATION_REQUIRED', message: 'A valid bearer token is required.', statusCode: 401 };
+              }
+              if (!activeService.canReadExecution(authentication)) {
+                return { error_code: 'PERMISSION_DENIED', message: 'EXECUTION_READ_PERMISSION_REQUIRED', statusCode: 403 };
+              }
+              if (authentication.tenantId && request.headers['x-nexus-tenant-id'] && request.headers['x-nexus-tenant-id'] !== authentication.tenantId) {
+                return { error_code: 'PERMISSION_DENIED', message: 'Tenant claim does not match the requested tenant.', statusCode: 403 };
+              }
+              const tenantId = authentication.production ? authentication.tenantId : (authentication.tenantId || request.headers['x-nexus-tenant-id']);
+              if (!tenantId) {
+                return { error_code: 'PERMISSION_DENIED', message: 'Tenant header is required.', statusCode: 403 };
+              }
+              return { tenantId };
+            })();
+        if (authorization.statusCode) {
+          sendJson(response, authorization.statusCode, { error_code: authorization.error_code, message: authorization.message, escalation_required: false });
           return;
         }
-        if (!activeService.canReadExecution(authentication)) {
-          sendJson(response, 403, { error_code: 'PERMISSION_DENIED', message: 'EXECUTION_READ_PERMISSION_REQUIRED', escalation_required: false });
+        const pathname = request.url.split('?', 1)[0];
+        const executionId = decodeURIComponent(pathname.slice('/v1/executions/'.length)).trim();
+        if (!executionId) {
+          sendJson(response, 404, { error_code: 'EXECUTION_NOT_FOUND', message: 'Execution record not found.', escalation_required: false });
           return;
         }
-        if (authentication.tenantId && request.headers['x-nexus-tenant-id'] && request.headers['x-nexus-tenant-id'] !== authentication.tenantId) {
-          sendJson(response, 403, { error_code: 'PERMISSION_DENIED', message: 'Tenant claim does not match the requested tenant.', escalation_required: false });
-          return;
-        }
-        const tenantId = authentication.tenantId || request.headers['x-nexus-tenant-id'];
-        const executionId = decodeURIComponent(request.url.slice('/v1/executions/'.length));
-        const execution = await activeService.getExecution(executionId, tenantId);
-        if (!tenantId) {
-          sendJson(response, 403, { error_code: 'PERMISSION_DENIED', message: 'Tenant header is required.', escalation_required: false });
-          return;
-        }
+        const execution = await activeService.getExecution(executionId, authorization.tenantId);
         if (!execution) {
           sendJson(response, 404, { error_code: 'EXECUTION_NOT_FOUND', message: 'Execution record not found.', escalation_required: false });
           return;

@@ -48,6 +48,8 @@ Latest VPS evidence (2026-12-14): `deploy/vps/` is running on the AWS reference 
    production-scale external providers unchecked until deployment evidence
    exists.
 
+Latest Phase 1 audit-read & CI verification (2026-12-14): hardened `GET /v1/executions/{execution_id}` via `authorizeExecutionRead` in `src/security-governance.js` so production mode requires a verified `tenant_id` claim (preventing unverified `X-Nexus-Tenant-ID` header fallback) before querying the execution store, added `scripts/verify-live-audit.js` (`npm run verify:live-audit`), `deploy/vps/prometheus-alerts.yml`, and `docs/phase-1-slo-and-verification.md`, and fixed `.github/workflows/{runtime-ci,deploy-azure}.yml` (`npm run --silent release:sbom`) + added `verify:vps` to CI. `npm run check`, `npm test` (206/206), `validate:contract`, all five `certify:*` checks, `release:check`, `verify:kubernetes`, and `verify:vps` pass against Canon `1.3.0`; live AWS (`https://platform.3bs.ltd`) / VPS execution of `verify:live-audit`, restart recovery, timer-fired backup/restore, and alert firing remain open until run on the target host.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.
