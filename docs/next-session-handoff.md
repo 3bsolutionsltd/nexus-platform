@@ -54,6 +54,8 @@ Latest Phase 2 governance preparation (2026-12-14): added migration `020_create_
 
 Latest Phase 2 audit hardening (2026-12-14): added migration `021_create_nexus_authorization_assignment_events.sql` and made new assignment creation transactionally record an immutable `assigned` event with actor, reason, trace ID, and timestamp. The focused PostgreSQL test remains skipped because `DATABASE_URL` is unavailable; migration application, rollback, and live assignment/event evidence remain open.
 
+Latest Phase 2 composition verification (2026-12-14): production registrar composition now constructs the PostgreSQL assignment store and validated Canon assignment-provider boundary when `DATABASE_URL` is configured, awaits store readiness, and closes it during service shutdown. The static authorization registry remains the separate worker/owner dispatch-governance boundary. Local composition coverage passes 48 authorization tests; real migrated-database execution and live governance evidence remain open.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.

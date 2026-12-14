@@ -490,6 +490,44 @@ test('registrar uses the assignment provider for roles and the registry for disp
   await service.close();
 });
 
+test('registrar composes the durable assignment store in production and closes it with the service', async () => {
+  let readyCalls = 0;
+  let closeCalls = 0;
+  const assignmentStore = {
+    async resolveAssignments() {
+      return {
+        canon_release: '1.3.0',
+        evaluated_at: '2026-10-01T12:00:00Z',
+        assignment_version: 'postgres',
+        assignments: [{ role_id: 'nexus:role:tenant-operator', tenant_id: claims.tenant_id }]
+      };
+    },
+    async ready() {
+      readyCalls += 1;
+    },
+    async close() {
+      closeCalls += 1;
+    }
+  };
+  const service = createRegistrarService({
+    environment: 'production',
+    executionStore: new MemoryExecutionStore(),
+    identityProvider: { verify: async () => ({ ...claims, nexus_permissions: [], nexus_roles: ['nexus:role:tenant-operator'] }) },
+    authorizationAssignmentStore: assignmentStore,
+    authorizationRegistry: new MemoryAuthorizationRegistry({
+      workers: [{ tenantId: claims.tenant_id, workerRoleId: claims.worker_role_id, subject: claims.sub }],
+      owners: [{ tenantId: claims.tenant_id, ownerId: claims.human_owner_id }]
+    })
+  });
+
+  await service.ready();
+  const authentication = await service.authenticateRequest(dispatchHeaders());
+  assert.deepEqual(authentication.permissions, ['nexus:dispatch', 'nexus:execution:read']);
+  assert.equal(readyCalls, 1);
+  await service.close();
+  assert.equal(closeCalls, 1);
+});
+
 test('production identity provider wires issuer, audience, and rotating JWKS source', async () => {
   let jwksUrl;
   let verification;

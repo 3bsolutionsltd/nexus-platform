@@ -33,6 +33,7 @@ The Digital Registrar slice currently provides:
 - PostgreSQL execution persistence with tenant-scoped idempotency.
 - Versioned PostgreSQL migrations `001` through `019`, with live verification now covering migration `019` and the Communication webhook replay store.
 - Phase 2 governance preparation now includes forward-only migrations `020` and `021`, a PostgreSQL-backed role-assignment resolver, and transactional immutable assignment events; migrated-database execution and live governance evidence remain open.
+- Production registrar composition now uses the PostgreSQL assignment store through the validated Canon assignment-provider boundary when `NODE_ENV=production` and `DATABASE_URL` is configured; the static authorization registry remains the separate dispatch-governance boundary.
 - Tenant-scoped audit retrieval.
 - `/health` liveness and `/ready` persistence readiness probes.
 - Request IDs and structured HTTP logs.

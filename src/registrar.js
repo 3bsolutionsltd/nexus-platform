@@ -11,6 +11,8 @@ import { DecisionEngine, DECISION_OUTCOMES } from './decision-engine.js';
 import { MemoryCapacityRegistry, PostgresCapacityRegistry } from './capacity-registry.js';
 import { loadCanonAuthorizationCatalog, loadCanonManifest } from './canon-release.js';
 import { PostgresTokenRevocationStore, TokenRevocationRetentionScheduler } from './revocation-store.js';
+import { CanonAuthorizationAssignmentProvider } from './authorization-assignment-provider.js';
+import { PostgresAuthorizationAssignmentStore } from './authorization-store.js';
 
 const sourceDirectory = path.dirname(fileURLToPath(import.meta.url));
 const canonRoot = process.env.NEXUS_CANON_PATH || path.resolve(sourceDirectory, '../../nexus-canon');
@@ -65,8 +67,17 @@ function createDefaultCapacityRegistry(environment) {
   return process.env.DATABASE_URL ? new PostgresCapacityRegistry() : new MemoryCapacityRegistry();
 }
 
-export function createRegistrarService({ executionStore = createDefaultExecutionStore(), identityProvider = null, createIdentityProviderImpl = createIdentityProvider, revocationStore = null, createRevocationRetentionSchedulerImpl = options => new TokenRevocationRetentionScheduler(options), revocationCleanupIntervalMs = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_INTERVAL_MS || 15 * 60 * 1000), revocationCleanupBatchSize = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_BATCH_SIZE || 1000), onRevocationCleanupLeaseSkipped = null, onRevocationCleanupError = null, metrics = null, environment = process.env.NODE_ENV, authorizationRegistry = createAuthorizationRegistry(environment), authorizationAssignmentProvider = null, capacityRegistry = createDefaultCapacityRegistry(environment), instanceId = process.env.NEXUS_INSTANCE_ID || null, workerCapacity = Number(process.env.NEXUS_WORKER_CAPACITY || 1), heartbeatIntervalMs = Number(process.env.NEXUS_CAPACITY_HEARTBEAT_MS || 15_000) } = {}) {
+export function createRegistrarService({ executionStore = createDefaultExecutionStore(), identityProvider = null, createIdentityProviderImpl = createIdentityProvider, revocationStore = null, createRevocationRetentionSchedulerImpl = options => new TokenRevocationRetentionScheduler(options), revocationCleanupIntervalMs = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_INTERVAL_MS || 15 * 60 * 1000), revocationCleanupBatchSize = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_BATCH_SIZE || 1000), onRevocationCleanupLeaseSkipped = null, onRevocationCleanupError = null, metrics = null, environment = process.env.NODE_ENV, authorizationRegistry = createAuthorizationRegistry(environment), authorizationAssignmentProvider = null, authorizationAssignmentStore = null, createAuthorizationAssignmentStoreImpl = options => new PostgresAuthorizationAssignmentStore(options), capacityRegistry = createDefaultCapacityRegistry(environment), instanceId = process.env.NEXUS_INSTANCE_ID || null, workerCapacity = Number(process.env.NEXUS_WORKER_CAPACITY || 1), heartbeatIntervalMs = Number(process.env.NEXUS_CAPACITY_HEARTBEAT_MS || 15_000) } = {}) {
   const activeRevocationStore = revocationStore || (!identityProvider && environment === 'production' ? new PostgresTokenRevocationStore() : null);
+  const activeAuthorizationAssignmentStore = authorizationAssignmentStore || (!authorizationAssignmentProvider && environment === 'production' && process.env.DATABASE_URL
+    ? createAuthorizationAssignmentStoreImpl({ canonRelease: manifest.version })
+    : null);
+  const activeAuthorizationAssignmentProvider = authorizationAssignmentProvider || (activeAuthorizationAssignmentStore
+    ? new CanonAuthorizationAssignmentProvider({
+      resolveAssignments: request => activeAuthorizationAssignmentStore.resolveAssignments(request),
+      canonRelease: manifest.version
+    })
+    : null);
   const leaseSkipped = onRevocationCleanupLeaseSkipped || (metrics ? () => metrics.increment('nexus_token_revocation_retention_lease_skips_total') : () => {});
   const cleanupError = onRevocationCleanupError || (metrics ? () => metrics.increment('nexus_token_revocation_retention_cleanup_errors_total') : () => {});
   const cleanupCompleted = metrics ? deleted => metrics.increment('nexus_token_revocation_retention_deleted_total', {}, deleted) : () => {};
@@ -144,7 +155,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     const authorizationContext = await resolveRolePermissions({
       context: createAuthorizationContext(result.claims),
       catalog: authorizationCatalog,
-      authorizationRegistry: authorizationAssignmentProvider || authorizationRegistry,
+      authorizationRegistry: activeAuthorizationAssignmentProvider || authorizationRegistry,
       production: true
     });
     return {
@@ -332,6 +343,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
   async function ready() {
     await executionStore.ready();
     await activeRevocationStore?.ready();
+    await activeAuthorizationAssignmentStore?.ready();
     revocationRetentionScheduler?.start();
     await ensureCapacityReady();
   }
@@ -346,6 +358,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
       await capacityRegistry.close();
     }
     await activeRevocationStore?.close();
+    await activeAuthorizationAssignmentStore?.close();
   }
 
   return { authenticate, authenticateRequest, authorizeExecutionRead, canReadExecution, dispatch, getExecution, revokeToken, ready, close };
