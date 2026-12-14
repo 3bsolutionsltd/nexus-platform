@@ -4,7 +4,10 @@ ENV NODE_ENV=production
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN apk upgrade --no-cache \
+  && npm ci --omit=dev \
+  && npm cache clean --force \
+  && rm -rf "$(npm root --global)/npm" /usr/local/bin/npm /usr/local/bin/npx
 
 COPY src ./src
 COPY migrations ./migrations
