@@ -52,6 +52,8 @@ export class PostgresOrganizationStore {
     await this.#pool.query('SELECT 1 FROM nexus_organizations LIMIT 1');
     await this.#pool.query('SELECT 1 FROM nexus_institutions LIMIT 1');
     await this.#pool.query('SELECT 1 FROM nexus_onboarding_events LIMIT 1');
+    await this.#pool.query('SELECT 1 FROM nexus_departments LIMIT 1');
+    await this.#pool.query('SELECT 1 FROM nexus_department_events LIMIT 1');
   }
 
   async createOrganization({ tenantId, organizationName, environment, createdBy, reason, traceId }) {
@@ -155,6 +157,80 @@ export class PostgresOrganizationStore {
        FROM nexus_institutions WHERE tenant_id = $1
        ORDER BY institution_id`,
       [normalizedTenantId]
+    );
+    return result.rows;
+  }
+
+  async createDepartment({ tenantId, institutionId, departmentId, departmentName, parentDepartmentId = null, createdBy, reason, traceId }) {
+    const normalizedTenantId = requireTenantId(tenantId);
+    const normalizedInstitutionId = requireText(institutionId, 'institutionId');
+    const normalizedDepartmentId = requireText(departmentId, 'departmentId');
+    const normalizedName = requireText(departmentName, 'departmentName');
+    const normalizedParentDepartmentId = parentDepartmentId === null || parentDepartmentId === undefined
+      ? null
+      : requireText(parentDepartmentId, 'parentDepartmentId');
+    if (normalizedParentDepartmentId === normalizedDepartmentId) {
+      throw new TypeError('parentDepartmentId cannot equal departmentId');
+    }
+    const audit = validateAudit({ createdBy, reason, traceId });
+    await this.#ready;
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `INSERT INTO nexus_departments
+         (tenant_id, institution_id, department_id, department_name, parent_department_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (tenant_id, institution_id, department_id) DO NOTHING
+         RETURNING tenant_id, institution_id, department_id, department_name, parent_department_id, status, created_by, created_at, updated_at`,
+        [
+          normalizedTenantId,
+          normalizedInstitutionId,
+          normalizedDepartmentId,
+          normalizedName,
+          normalizedParentDepartmentId,
+          audit.createdBy
+        ]
+      );
+      if (!result.rows[0]) {
+        await client.query('ROLLBACK');
+        const existing = await this.#pool.query(
+          `SELECT tenant_id, institution_id, department_id, department_name, parent_department_id, status, created_by, created_at, updated_at
+           FROM nexus_departments
+           WHERE tenant_id = $1 AND institution_id = $2 AND department_id = $3`,
+          [normalizedTenantId, normalizedInstitutionId, normalizedDepartmentId]
+        );
+        if (!existing.rows[0]) {
+          throw new Error('Department could not be stored');
+        }
+        return existing.rows[0];
+      }
+      await client.query(
+        `INSERT INTO nexus_department_events
+         (event_id, tenant_id, institution_id, department_id, event_type, actor_subject, reason, trace_id)
+         VALUES ($1, $2, $3, $4, 'created', $5, $6, $7)`,
+        [randomUUID(), normalizedTenantId, normalizedInstitutionId, normalizedDepartmentId, audit.createdBy, audit.reason, audit.traceId]
+      );
+      await client.query('COMMIT');
+      return result.rows[0];
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listDepartments(tenantId, institutionId) {
+    const normalizedTenantId = requireTenantId(tenantId);
+    const normalizedInstitutionId = requireText(institutionId, 'institutionId');
+    await this.#ready;
+    const result = await this.#pool.query(
+      `SELECT tenant_id, institution_id, department_id, department_name, parent_department_id, status, created_by, created_at, updated_at
+       FROM nexus_departments
+       WHERE tenant_id = $1 AND institution_id = $2
+       ORDER BY department_id`,
+      [normalizedTenantId, normalizedInstitutionId]
     );
     return result.rows;
   }

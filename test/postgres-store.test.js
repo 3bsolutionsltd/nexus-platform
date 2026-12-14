@@ -49,6 +49,40 @@ test('postgres organization store isolates institutions by tenant and audits onb
     });
     assert.equal(institution.tenant_id, tenantId);
     assert.deepEqual((await store.listInstitutions(tenantId)).map(item => item.institution_id), [institutionId]);
+    const parentDepartment = await store.createDepartment({
+      tenantId,
+      institutionId,
+      departmentId: 'registrar',
+      departmentName: 'Registrar',
+      createdBy: actor,
+      reason: 'create registrar department',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    const childDepartment = await store.createDepartment({
+      tenantId,
+      institutionId,
+      departmentId: 'admissions',
+      departmentName: 'Admissions',
+      parentDepartmentId: parentDepartment.department_id,
+      createdBy: actor,
+      reason: 'create admissions department',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(childDepartment.parent_department_id, parentDepartment.department_id);
+    assert.deepEqual((await store.listDepartments(tenantId, institutionId)).map(item => item.department_id), ['admissions', 'registrar']);
+    await assert.rejects(
+      () => store.createDepartment({
+        tenantId,
+        institutionId,
+        departmentId: 'invalid',
+        departmentName: 'Invalid',
+        parentDepartmentId: 'invalid',
+        createdBy: actor,
+        reason: 'invalid',
+        traceId: 'invalid'
+      }),
+      /parentDepartmentId cannot equal departmentId/
+    );
     assert.equal(await store.getOrganization('TNT-PLT00002'), null);
     await assert.rejects(
       () => store.createOrganization({

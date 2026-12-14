@@ -58,6 +58,8 @@ Latest Phase 2 composition verification (2026-12-14): production registrar compo
 
 Latest Phase 2 onboarding preparation (2026-12-14): added migration `022_create_nexus_organization_institutions.sql` and `PostgresOrganizationStore` for tenant organization records, development/pilot/production environment states, institution records linked to tenants, and immutable onboarding creation events. The PostgreSQL test is present but skipped because `DATABASE_URL` is unavailable; no live migration, onboarding, or cross-tenant evidence is claimed.
 
+Latest Phase 2 hierarchy preparation (2026-12-14): added migration `023_create_nexus_departments.sql` and extended `PostgresOrganizationStore` with tenant/institution-scoped departments, parent-department links, and immutable department creation events. The PostgreSQL suite now contains 28 tests but remains skipped without `DATABASE_URL`; no live hierarchy or migration evidence is claimed.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.
