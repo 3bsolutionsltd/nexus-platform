@@ -71,12 +71,17 @@ export function createRegistrarService({ executionStore = createDefaultExecution
   const activeAuthorizationRegistry = authorizationRegistry || createAuthorizationRegistry(environment);
   const activeRevocationStore = revocationStore || (!identityProvider && environment === 'production' ? new PostgresTokenRevocationStore() : null);
   const activeAuthorizationAssignmentStore = authorizationAssignmentStore || (!authorizationAssignmentProvider && !authorizationRegistry && environment === 'production' && process.env.DATABASE_URL
-    ? createAuthorizationAssignmentStoreImpl({ canonRelease: manifest.version })
+    ? createAuthorizationAssignmentStoreImpl({ canonRelease: manifest.version, authorizationCatalog })
     : null);
   const activeAuthorizationAssignmentProvider = authorizationAssignmentProvider || (activeAuthorizationAssignmentStore
     ? new CanonAuthorizationAssignmentProvider({
       resolveAssignments: request => activeAuthorizationAssignmentStore.resolveAssignments(request),
-      canonRelease: manifest.version
+      canonRelease: manifest.version,
+      cacheTtlMs: Number(process.env.NEXUS_AUTHORIZATION_CACHE_TTL_MS || 0),
+      cacheMaxEntries: Number(process.env.NEXUS_AUTHORIZATION_CACHE_MAX_ENTRIES || 1000),
+      onCacheHit: metrics ? () => metrics.increment('nexus_authorization_provider_cache_hits_total') : undefined,
+      onProviderFailure: metrics ? () => metrics.increment('nexus_authorization_provider_failures_total') : undefined,
+      onCircuitOpen: metrics ? () => metrics.increment('nexus_authorization_provider_circuit_opens_total') : undefined
     })
     : null);
   const leaseSkipped = onRevocationCleanupLeaseSkipped || (metrics ? () => metrics.increment('nexus_token_revocation_retention_lease_skips_total') : () => {});

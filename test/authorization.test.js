@@ -294,6 +294,78 @@ test('assignment provider recovers after a transient provider failure', async ()
   assert.equal(attempts, 2);
 });
 
+test('assignment provider opens a bounded fail-closed circuit after repeated outages', async () => {
+  let now = 1000;
+  let providerCalls = 0;
+  let failures = 0;
+  let circuitOpens = 0;
+  const provider = new CanonAuthorizationAssignmentProvider({
+    canonRelease: '1.3.0',
+    failureThreshold: 2,
+    cooldownMs: 100,
+    now: () => now,
+    onProviderFailure: () => { failures += 1; },
+    onCircuitOpen: () => { circuitOpens += 1; },
+    resolveAssignments: async () => {
+      providerCalls += 1;
+      throw new Error('provider offline');
+    }
+  });
+  const request = {
+    tenantId: 'TNT-AMIS0001',
+    principalType: 'digital_worker',
+    subject: 'worker-001',
+    roleId: 'nexus:role:tenant-operator'
+  };
+  await assert.rejects(provider.authorizeRole(request), error => error.code === 'PROVIDER_UNAVAILABLE');
+  await assert.rejects(provider.authorizeRole(request), error => error.code === 'PROVIDER_UNAVAILABLE');
+  await assert.rejects(provider.authorizeRole(request), error => error.code === 'PROVIDER_UNAVAILABLE' && error.message.includes('circuit is open'));
+  assert.equal(providerCalls, 2);
+  assert.equal(failures, 2);
+  assert.equal(circuitOpens, 1);
+  now += 100;
+  await assert.rejects(provider.authorizeRole(request), error => error.code === 'PROVIDER_UNAVAILABLE');
+  assert.equal(providerCalls, 3);
+  assert.equal(failures, 3);
+  assert.equal(circuitOpens, 1);
+});
+
+test('assignment provider caches healthy responses only within the configured freshness window', async () => {
+  let now = 1000;
+  let providerCalls = 0;
+  let cacheHits = 0;
+  const provider = new CanonAuthorizationAssignmentProvider({
+    canonRelease: '1.3.0',
+    cacheTtlMs: 100,
+    now: () => now,
+    onCacheHit: () => { cacheHits += 1; },
+    resolveAssignments: async requestBody => {
+      providerCalls += 1;
+      return {
+        canon_release: '1.3.0',
+        evaluated_at: new Date(now).toISOString(),
+        assignment_version: String(providerCalls),
+        assignments: [{ role_id: 'nexus:role:tenant-operator', tenant_id: requestBody.tenant_id }]
+      };
+    }
+  });
+  const request = {
+    tenantId: 'TNT-AMIS0001',
+    principalType: 'digital_worker',
+    subject: 'worker-001',
+    roleId: 'nexus:role:tenant-operator'
+  };
+  assert.equal(await provider.authorizeRole(request), true);
+  now += 50;
+  assert.equal(await provider.authorizeRole(request), true);
+  assert.equal(providerCalls, 1);
+  assert.equal(cacheHits, 1);
+  now += 100;
+  assert.equal(await provider.authorizeRole(request), true);
+  assert.equal(providerCalls, 2);
+  assert.equal(cacheHits, 1);
+});
+
 test('assignment provider rejects malformed authorization input before transport', async () => {
   let providerCalls = 0;
   const provider = new CanonAuthorizationAssignmentProvider({
@@ -526,6 +598,43 @@ test('registrar composes the durable assignment store in production and closes i
   assert.equal(readyCalls, 1);
   await service.close();
   assert.equal(closeCalls, 1);
+});
+
+test('registrar exposes assignment-provider cache metrics through the supplied registry', async () => {
+  const previousCacheTtl = process.env.NEXUS_AUTHORIZATION_CACHE_TTL_MS;
+  process.env.NEXUS_AUTHORIZATION_CACHE_TTL_MS = '1000';
+  const metrics = new MetricsRegistry();
+  const assignmentStore = {
+    async resolveAssignments() {
+      return {
+        canon_release: '1.3.0',
+        evaluated_at: '2026-10-01T12:00:00Z',
+        assignment_version: 'metrics',
+        assignments: [{ role_id: 'nexus:role:tenant-operator', tenant_id: claims.tenant_id }]
+      };
+    },
+    async ready() {},
+    async close() {}
+  };
+  const service = createRegistrarService({
+    environment: 'production',
+    executionStore: new MemoryExecutionStore(),
+    identityProvider: { verify: async () => ({ ...claims, nexus_roles: ['nexus:role:tenant-operator'] }) },
+    authorizationAssignmentStore: assignmentStore,
+    metrics
+  });
+  try {
+    await service.authenticateRequest(dispatchHeaders());
+    await service.authenticateRequest(dispatchHeaders());
+    assert.match(metrics.toPrometheus(), /nexus_authorization_provider_cache_hits_total 1/);
+  } finally {
+    await service.close();
+    if (previousCacheTtl === undefined) {
+      delete process.env.NEXUS_AUTHORIZATION_CACHE_TTL_MS;
+    } else {
+      process.env.NEXUS_AUTHORIZATION_CACHE_TTL_MS = previousCacheTtl;
+    }
+  }
 });
 
 test('production identity provider wires issuer, audience, and rotating JWKS source', async () => {

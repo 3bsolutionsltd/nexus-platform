@@ -60,6 +60,46 @@ Latest Phase 2 onboarding preparation (2026-12-14): added migration `022_create_
 
 Latest Phase 2 hierarchy preparation (2026-12-14): added migration `023_create_nexus_departments.sql` and extended `PostgresOrganizationStore` with tenant/institution-scoped departments, parent-department links, and immutable department creation events. The PostgreSQL suite now contains 28 tests but remains skipped without `DATABASE_URL`; no live hierarchy or migration evidence is claimed.
 
+Latest Phase 2 assignment lifecycle preparation (2026-12-14): added migration `024_add_nexus_authorization_assignment_revocation.sql` and extended `PostgresAuthorizationAssignmentStore` with audited soft `unassign` and restoration through `assign`. Revoked assignments remain available for immutable event history but are excluded from authorization resolution; repeated removal is idempotent and restoration records a new `assigned` event. `npm run check` and authorization tests pass 48/48; `npm run test:postgres` discovers 28 tests but skips all 28 because `DATABASE_URL` is unavailable. Migration application, assignment-event persistence, and live tenant-isolation evidence remain open.
+
+Latest Phase 2 catalog-boundary preparation (2026-12-14): production registrar composition now passes the pinned Canon authorization catalog into the durable assignment store. Assignment and removal writes fail before persistence for unknown roles, unsupported principal types, and institution-scoped global roles. No public administration API was added because Canon currently defines assignment-provider semantics rather than organization administration HTTP operations.
+
+Latest Phase 2 provider-resilience preparation (2026-12-14): `CanonAuthorizationAssignmentProvider` now supports a bounded fail-closed circuit guard for repeated `PROVIDER_UNAVAILABLE` outcomes. Calls are suppressed during cooldown and a post-cooldown probe is allowed; no stale authorization fallback is served. Focused authorization coverage passes 49/49, but external provider deployment, monitoring, failover, and distributed evidence remain open.
+
+Latest Phase 2 provider-cache preparation (2026-12-14): production composition exposes an opt-in bounded assignment-response cache through `NEXUS_AUTHORIZATION_CACHE_TTL_MS` and `NEXUS_AUTHORIZATION_CACHE_MAX_ENTRIES`. Only validated healthy responses are cached; expiry and circuit-open states fail closed rather than authorizing from stale provider data. Focused authorization coverage passes 50/50; deployed cache freshness, provider monitoring, and failover evidence remain open.
+
+Latest Phase 2 assignment administration-boundary preparation (2026-12-14): `PostgresAuthorizationAssignmentStore.listAssignments` now supports tenant-scoped active assignment listing, optional institution filtering, and explicit inclusion of revoked historical rows. This is an internal persistence boundary only; no public administration HTTP contract was invented.
+
+Latest Phase 2 assignment audit-read preparation (2026-12-14): `PostgresAuthorizationAssignmentStore.listAssignmentEvents` now provides bounded tenant-scoped retrieval of immutable assignment mutation events, optionally filtered by assignment ID. Returned rows preserve actor, reason, trace ID, and event timestamp metadata; PostgreSQL persistence and cross-tenant read evidence remain pending.
+
+Latest Phase 2 assignment audit immutability preparation (2026-12-14): added migration `025_immutable_nexus_authorization_assignment_events.sql`, which installs a PostgreSQL trigger rejecting updates and deletes against assignment audit events. The PostgreSQL integration test covers both mutation attempts, but all 28 PostgreSQL tests remain skipped locally without `DATABASE_URL`.
+
+Latest Phase 2 organization lifecycle preparation (2026-12-14): added migration `026_add_nexus_organization_lifecycle_events.sql` and `PostgresOrganizationStore.transitionOrganizationStatus`. The store now transactionally records activation, suspension, resumption, and archival lifecycle events, rejects invalid backward transitions, and preserves actor/reason/trace metadata. PostgreSQL execution remains unverified locally.
+
+Latest Phase 2 institution lifecycle preparation (2026-12-14): added migration `027_add_nexus_institution_lifecycle_events.sql` and `PostgresOrganizationStore.transitionInstitutionStatus`. Institution suspension, resumption, archival-compatible transitions, tenant scoping, and audited lifecycle metadata are implemented; PostgreSQL execution remains unverified locally.
+
+Latest Phase 2 onboarding audit-read preparation (2026-12-14): `PostgresOrganizationStore` now exposes bounded tenant-scoped onboarding-event retrieval and institution-scoped department-event retrieval, preserving actor, reason, trace ID, and event timestamp metadata. Focused assertions cover lifecycle ordering, tenant isolation, department filtering, and limit validation; all 28 PostgreSQL tests remain skipped locally because `DATABASE_URL` is unavailable.
+
+Latest Phase 2 authorization observability preparation (2026-12-14): `CanonAuthorizationAssignmentProvider` now exposes injectable callbacks for healthy-cache hits, provider failures, and circuit openings, and production registrar composition maps them to Prometheus counters. Focused authorization coverage passes 50/50; deployed provider monitoring, alert thresholds, and distributed failover evidence remain open.
+
+Latest Phase 2 observability composition verification (2026-12-14): authorization coverage now passes 51/51, including a production registrar test that exercises the supplied metrics registry through a composed durable assignment provider and verifies cache-hit telemetry. Deployed metric scraping and alert delivery remain open.
+
+Latest Phase 2 alert-baseline preparation (2026-12-14): `deploy/vps/prometheus-alerts.yml` now includes warning and critical rules for authorization-provider failures and circuit openings, with offline VPS profile coverage passing 5/5. Prometheus connectivity, alert delivery, and live firing evidence remain pending.
+
+Latest Phase 2 department lifecycle preparation (2026-12-14): added migration `028_add_nexus_department_lifecycle_events.sql` and `PostgresOrganizationStore.transitionDepartmentStatus`. Department active/suspended/archived transitions use tenant/institution row locks and append audited lifecycle events; PostgreSQL execution remains unverified locally.
+
+Latest Phase 2 department audit immutability preparation (2026-12-14): added migration `029_immutable_nexus_department_events.sql`, installing a PostgreSQL trigger that rejects department-event updates and deletes. The integration assertions are present but remain skipped locally without `DATABASE_URL`.
+
+Latest Phase 2 onboarding audit immutability preparation (2026-12-14): added migration `030_immutable_nexus_onboarding_events.sql`, installing a PostgreSQL trigger that rejects onboarding-event updates and deletes. The integration assertions are present but remain skipped locally without `DATABASE_URL`.
+
+Latest Phase 2 department isolation test hardening (2026-12-14): the PostgreSQL organization-store test now explicitly asserts that department lifecycle transitions return no record for a different tenant or institution. The assertions remain skipped locally without `DATABASE_URL`.
+
+Latest Phase 2 lifecycle audit-read hardening (2026-12-14): `PostgresOrganizationStore` now returns persisted `updated_by` metadata from organization, institution, and department creation, listing, and lifecycle-transition reads. Focused assertions verify transition results expose the actor; PostgreSQL execution remains unavailable locally.
+
+Latest Phase 2 audit-read index preparation (2026-12-14): added migration `031_add_nexus_audit_read_indexes.sql` with tenant/entity, tenant/institution/department, and tenant/assignment event indexes supporting the bounded audit retrieval methods. PostgreSQL migration and query-plan evidence remain pending.
+
+Latest Phase 2 audit-read migration gate (2026-12-14): `test/postgres-store.test.js` now verifies the complete migration ledger range `020` through `031` and all three audit-read indexes through PostgreSQL system metadata. The test is included in CI after `npm run db:migrate`, but remains skipped locally without `DATABASE_URL`.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.

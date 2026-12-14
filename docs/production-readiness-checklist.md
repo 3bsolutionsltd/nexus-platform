@@ -168,7 +168,18 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Inject an assignment-provider outage and verify fail-closed recovery on the next authorization request.
 - [x] Reject malformed assignment-provider authorization input before transport with a fail-closed contract error.
 - [x] Verify registrar composition uses the assignment provider for role resolution while retaining the authorization registry for dispatch governance.
-- [ ] Implemented forward-only PostgreSQL role-assignment, immutable assignment-event, organization/institution onboarding, and department hierarchy tables in migrations `020` through `023`, with transactional actor/reason/trace recording; tenant/isolation integration evidence remains pending until PostgreSQL tests run against the migrated schema.
+- [ ] Implemented forward-only PostgreSQL role-assignment, immutable assignment-event, organization/institution onboarding, and department hierarchy/lifecycle tables in migrations `020` through `031`, with audited assignment removal/restoration, append-only event enforcement, and transactional actor/reason/trace recording; tenant/isolation integration evidence remains pending until PostgreSQL tests run against the migrated schema.
+- [ ] Provide bounded tenant-scoped onboarding and institution-scoped department audit-event retrieval; internal read boundaries and focused assertions are implemented, but migrated PostgreSQL and cross-tenant evidence remain pending.
+- [ ] Add guarded department lifecycle transitions and immutable lifecycle events; migration `028` and the internal store boundary are implemented, but migrated PostgreSQL and live tenant-isolation evidence remain pending.
+- [ ] Enforce append-only department audit events; migration `029` installs the trigger and integration assertions are present, but migrated-schema execution remains pending.
+- [ ] Enforce append-only organization/institution onboarding events; migration `030` installs the trigger and integration assertions are present, but migrated-schema execution remains pending.
+- [ ] Prove department lifecycle mutation isolation across tenants and institutions; focused assertions are present, but migrated PostgreSQL execution remains pending.
+- [ ] Preserve lifecycle audit actor visibility in organization, institution, and department reads; `updated_by` projections and focused assertions are implemented, but live persistence evidence remains pending.
+- [ ] Add indexes for bounded tenant-scoped audit retrieval; migration `031` is present, but migrated query-plan and workload evidence remain pending.
+- [ ] Gate migration `031` and audit indexes in PostgreSQL tests; the metadata assertion is present and CI-runnable, but local/live execution remains pending.
+- [ ] Emit and operationalize assignment-provider cache, failure, and circuit metrics; in-process Prometheus counters are wired and tested indirectly through composition, but deployed monitoring and alert evidence remain pending.
+- [ ] Verify assignment-provider metrics at registrar composition; cache-hit telemetry is covered in a production-composition test, while deployed scrape and alert evidence remain pending.
+- [ ] Add provider failure/circuit alerting; VPS Prometheus rules and offline profile validation are present, but live scrape, delivery, and firing evidence remain pending.
 - [ ] Add contract, provider authorization, concurrency, load, failure-injection, security, and deployment smoke tests.
   - [x] Verify locally executable OpenAPI/JSON Schema contract tests, 8-way concurrent idempotent dispatch convergence, 24-request 3-tenant burst isolation, `503` readiness/revocation failure injection, and payload/JWT/spoofed-header security boundaries (`186/186` runtime tests); target-environment deployment smoke tests remain open.
 

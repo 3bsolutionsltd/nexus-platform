@@ -9,6 +9,7 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const profileRoot = path.join(repositoryRoot, 'deploy', 'vps');
 const compose = fs.readFileSync(path.join(profileRoot, 'docker-compose.yml'), 'utf8');
 const guide = fs.readFileSync(path.join(profileRoot, 'README.md'), 'utf8');
+const alerts = fs.readFileSync(path.join(profileRoot, 'prometheus-alerts.yml'), 'utf8');
 
 test('VPS profile keeps application and PostgreSQL ports private', () => {
   assert.match(compose, /expose:\s*\r?\n\s+- "3000"/);
@@ -28,6 +29,13 @@ test('VPS guide requires private ports, TLS, backups, and recovery evidence', ()
   assert.match(guide, /Caddy\s+obtains and renews TLS certificates/);
   assert.match(guide, /encrypted off-host storage/);
   assert.match(guide, /A backup that has not been restored is not\s+recovery evidence/);
+});
+
+test('VPS alert baseline covers authorization-provider failures and circuit openings', () => {
+  assert.match(alerts, /alert: NexusAuthorizationProviderFailures/);
+  assert.match(alerts, /increase\(nexus_authorization_provider_failures_total\[5m\]\) > 0/);
+  assert.match(alerts, /alert: NexusAuthorizationProviderCircuitOpen/);
+  assert.match(alerts, /increase\(nexus_authorization_provider_circuit_opens_total\[5m\]\) > 0/);
 });
 
 test('VPS profile passes its offline verifier', () => {

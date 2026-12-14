@@ -45,3 +45,21 @@ groups:
         annotations:
           summary: "Nexus token-revocation cleanup errors detected"
           description: "At least one background token-revocation retention cleanup failure occurred in the last 15 minutes."
+
+      - alert: NexusAuthorizationProviderFailures
+        expr: increase(nexus_authorization_provider_failures_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nexus authorization-provider failures detected"
+          description: "At least one authorization-provider failure occurred in the last 5 minutes; authorization remains fail-closed."
+
+      - alert: NexusAuthorizationProviderCircuitOpen
+        expr: increase(nexus_authorization_provider_circuit_opens_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nexus authorization-provider circuit opened"
+          description: "The authorization-provider circuit opened in the last 5 minutes and authorization requests may be denied until recovery."

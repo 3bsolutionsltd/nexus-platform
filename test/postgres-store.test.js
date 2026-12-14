@@ -23,6 +23,41 @@ import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
 
 const connectionString = process.env.DATABASE_URL;
 
+test('postgres migrated schema includes the bounded audit-read indexes', { skip: !connectionString }, async () => {
+  const pool = new pg.Pool({ connectionString });
+  try {
+    const migration = await pool.query(
+      'SELECT version FROM nexus_schema_migrations WHERE version = ANY($1::text[])',
+      [['020', '021', '022', '023', '024', '025', '026', '027', '028', '029', '030', '031']]
+    );
+    assert.deepEqual(
+      migration.rows.map(row => row.version).sort(),
+      ['020', '021', '022', '023', '024', '025', '026', '027', '028', '029', '030', '031']
+    );
+    const indexes = await pool.query(
+      `SELECT indexname
+       FROM pg_indexes
+       WHERE schemaname = current_schema()
+         AND indexname = ANY($1::text[])`,
+      [[
+        'nexus_authorization_assignment_events_assignment_time',
+        'nexus_onboarding_events_entity_time',
+        'nexus_department_events_department_time'
+      ]]
+    );
+    assert.deepEqual(
+      indexes.rows.map(row => row.indexname).sort(),
+      [
+        'nexus_authorization_assignment_events_assignment_time',
+        'nexus_department_events_department_time',
+        'nexus_onboarding_events_entity_time'
+      ]
+    );
+  } finally {
+    await pool.end();
+  }
+});
+
 test('postgres organization store isolates institutions by tenant and audits onboarding mutations', { skip: !connectionString }, async () => {
   const store = new PostgresOrganizationStore({ connectionString });
   const tenantId = `TNT-${crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
@@ -39,6 +74,37 @@ test('postgres organization store isolates institutions by tenant and audits onb
     });
     assert.equal(organization.tenant_id, tenantId);
     assert.equal(organization.status, 'onboarding');
+    assert.equal((await store.transitionOrganizationStatus({
+      tenantId,
+      status: 'active',
+      updatedBy: actor,
+      reason: 'complete organization onboarding',
+      traceId: `trace-${crypto.randomUUID()}`
+    })).status, 'active');
+    assert.equal((await store.transitionOrganizationStatus({
+      tenantId,
+      status: 'suspended',
+      updatedBy: actor,
+      reason: 'pause organization',
+      traceId: `trace-${crypto.randomUUID()}`
+    })).status, 'suspended');
+    assert.equal((await store.transitionOrganizationStatus({
+      tenantId,
+      status: 'active',
+      updatedBy: actor,
+      reason: 'resume organization',
+      traceId: `trace-${crypto.randomUUID()}`
+    })).status, 'active');
+    await assert.rejects(
+      () => store.transitionOrganizationStatus({
+        tenantId,
+        status: 'onboarding',
+        updatedBy: actor,
+        reason: 'invalid backwards transition',
+        traceId: `trace-${crypto.randomUUID()}`
+      }),
+      /organization status cannot transition from active to onboarding/
+    );
     const institution = await store.createInstitution({
       tenantId,
       institutionId,
@@ -49,6 +115,35 @@ test('postgres organization store isolates institutions by tenant and audits onb
     });
     assert.equal(institution.tenant_id, tenantId);
     assert.deepEqual((await store.listInstitutions(tenantId)).map(item => item.institution_id), [institutionId]);
+    assert.equal((await store.transitionInstitutionStatus({
+      tenantId,
+      institutionId,
+      status: 'suspended',
+      updatedBy: actor,
+      reason: 'pause institution',
+      traceId: `trace-${crypto.randomUUID()}`
+    })).status, 'suspended');
+    const resumedInstitution = await store.transitionInstitutionStatus({
+      tenantId,
+      institutionId,
+      status: 'active',
+      updatedBy: actor,
+      reason: 'resume institution',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(resumedInstitution.status, 'active');
+    assert.equal(resumedInstitution.updated_by, actor);
+    await assert.rejects(
+      () => store.transitionInstitutionStatus({
+        tenantId,
+        institutionId,
+        status: 'onboarding',
+        updatedBy: actor,
+        reason: 'invalid institution transition',
+        traceId: `trace-${crypto.randomUUID()}`
+      }),
+      /organization status cannot transition from active to onboarding/
+    );
     const parentDepartment = await store.createDepartment({
       tenantId,
       institutionId,
@@ -70,6 +165,106 @@ test('postgres organization store isolates institutions by tenant and audits onb
     });
     assert.equal(childDepartment.parent_department_id, parentDepartment.department_id);
     assert.deepEqual((await store.listDepartments(tenantId, institutionId)).map(item => item.department_id), ['admissions', 'registrar']);
+    const suspendedDepartment = await store.transitionDepartmentStatus({
+      tenantId,
+      institutionId,
+      departmentId: 'admissions',
+      status: 'suspended',
+      updatedBy: actor,
+      reason: 'pause admissions',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(suspendedDepartment.status, 'suspended');
+    assert.equal(suspendedDepartment.updated_by, actor);
+    assert.equal((await store.transitionDepartmentStatus({
+      tenantId,
+      institutionId,
+      departmentId: 'admissions',
+      status: 'active',
+      updatedBy: actor,
+      reason: 'resume admissions',
+      traceId: `trace-${crypto.randomUUID()}`
+    })).status, 'active');
+    await assert.rejects(
+      () => store.transitionDepartmentStatus({
+        tenantId,
+        institutionId,
+        departmentId: 'admissions',
+        status: 'onboarding',
+        updatedBy: actor,
+        reason: 'invalid department transition',
+        traceId: `trace-${crypto.randomUUID()}`
+      }),
+      /department status cannot transition from active to onboarding/
+    );
+    assert.equal(await store.transitionDepartmentStatus({
+      tenantId: 'TNT-PLT00002',
+      institutionId,
+      departmentId: 'admissions',
+      status: 'suspended',
+      updatedBy: actor,
+      reason: 'cross-tenant attempt',
+      traceId: `trace-${crypto.randomUUID()}`
+    }), null);
+    assert.equal(await store.transitionDepartmentStatus({
+      tenantId,
+      institutionId: 'other-institution',
+      departmentId: 'admissions',
+      status: 'suspended',
+      updatedBy: actor,
+      reason: 'cross-institution attempt',
+      traceId: `trace-${crypto.randomUUID()}`
+    }), null);
+    const onboardingEvents = await store.listOnboardingEvents({ tenantId, entityType: 'institution', entityId: institutionId });
+    assert.equal(onboardingEvents.length, 3);
+    assert.deepEqual(onboardingEvents.map(event => event.event_type), ['activated', 'suspended', 'created']);
+    assert.equal(onboardingEvents.every(event => event.tenant_id === tenantId), true);
+    assert.equal((await store.listOnboardingEvents({ tenantId: 'TNT-PLT00002' })).length, 0);
+    const departmentEvents = await store.listDepartmentEvents({ tenantId, institutionId, departmentId: 'admissions' });
+    assert.equal(departmentEvents.length, 3);
+    assert.deepEqual(departmentEvents.map(event => event.event_type), ['activated', 'suspended', 'created']);
+    assert.equal(departmentEvents[0].reason, 'resume admissions');
+    const auditPool = new pg.Pool({ connectionString });
+    try {
+      await assert.rejects(
+        () => auditPool.query(
+          'UPDATE nexus_onboarding_events SET reason = $1 WHERE event_id = $2',
+          ['tampered', onboardingEvents[0].event_id]
+        ),
+        /onboarding events are immutable/
+      );
+      await assert.rejects(
+        () => auditPool.query(
+          'DELETE FROM nexus_onboarding_events WHERE event_id = $1',
+          [onboardingEvents[0].event_id]
+        ),
+        /onboarding events are immutable/
+      );
+      await assert.rejects(
+        () => auditPool.query(
+          'UPDATE nexus_department_events SET reason = $1 WHERE event_id = $2',
+          ['tampered', departmentEvents[0].event_id]
+        ),
+        /department events are immutable/
+      );
+      await assert.rejects(
+        () => auditPool.query(
+          'DELETE FROM nexus_department_events WHERE event_id = $1',
+          [departmentEvents[0].event_id]
+        ),
+        /department events are immutable/
+      );
+    } finally {
+      await auditPool.end();
+    }
+    await assert.rejects(
+      () => store.listOnboardingEvents({ tenantId, limit: 0 }),
+      /limit must be an integer between 1 and 1000/
+    );
+    await assert.rejects(
+      () => store.listDepartmentEvents({ tenantId, institutionId, limit: 1001 }),
+      /limit must be an integer between 1 and 1000/
+    );
     await assert.rejects(
       () => store.createDepartment({
         tenantId,
@@ -103,7 +298,14 @@ test('postgres organization store isolates institutions by tenant and audits onb
 test('postgres authorization assignment store preserves tenant and institution scope', { skip: !connectionString }, async () => {
   const store = new PostgresAuthorizationAssignmentStore({
     connectionString,
-    canonRelease: '1.3.0'
+    canonRelease: '1.3.0',
+    authorizationCatalog: {
+      roles: [
+        { id: 'tenant-operator', principal_types: ['human'], scope: 'tenant' },
+        { id: 'institution-operator', principal_types: ['human'], scope: 'tenant' },
+        { id: 'global-operator', principal_types: ['human'], scope: 'global' }
+      ]
+    }
   });
   const subject = `subject-${crypto.randomUUID()}`;
 
@@ -127,6 +329,60 @@ test('postgres authorization assignment store preserves tenant and institution s
       reason: 'institution operator assignment',
       traceId: `trace-${crypto.randomUUID()}`
     });
+    const revoked = await store.unassign({
+      tenantId: 'TNT-PLT00001',
+      institutionId: 'institution-a',
+      principalType: 'human',
+      subject,
+      roleId: 'institution-operator',
+      revokedBy: 'governance-test',
+      reason: 'institution operator left',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(revoked.revoked_by, 'governance-test');
+    assert.deepEqual((await store.resolveAssignments({
+      tenant_id: 'TNT-PLT00001',
+      institution_id: 'institution-a',
+      principal_type: 'human',
+      subject
+    })).assignments.map(assignment => assignment.role_id), ['tenant-operator']);
+    assert.deepEqual((await store.listAssignments({ tenantId: 'TNT-PLT00001' })).map(assignment => assignment.role_id), ['tenant-operator']);
+    assert.equal((await store.listAssignments({ tenantId: 'TNT-PLT00001', includeRevoked: true })).length, 2);
+    const assignmentEvents = await store.listAssignmentEvents({ tenantId: 'TNT-PLT00001', limit: 10 });
+    assert.equal(assignmentEvents.length, 4);
+    assert.equal(assignmentEvents.filter(event => event.event_type === 'assigned').length, 3);
+    assert.equal(assignmentEvents.filter(event => event.event_type === 'unassigned').length, 1);
+    assert.ok(assignmentEvents.every(event => event.tenant_id === 'TNT-PLT00001' && event.reason && event.trace_id));
+    const auditPool = new pg.Pool({ connectionString });
+    try {
+      await assert.rejects(
+        () => auditPool.query(
+          'UPDATE nexus_authorization_assignment_events SET reason = $1 WHERE event_id = $2',
+          ['tampered', assignmentEvents[0].event_id]
+        ),
+        /authorization assignment events are immutable/
+      );
+      await assert.rejects(
+        () => auditPool.query(
+          'DELETE FROM nexus_authorization_assignment_events WHERE event_id = $1',
+          [assignmentEvents[0].event_id]
+        ),
+        /authorization assignment events are immutable/
+      );
+    } finally {
+      await auditPool.end();
+    }
+    const restored = await store.assign({
+      tenantId: 'TNT-PLT00001',
+      institutionId: 'institution-a',
+      principalType: 'human',
+      subject,
+      roleId: 'institution-operator',
+      assignedBy: 'governance-test',
+      reason: 'institution operator returned',
+      traceId: `trace-${crypto.randomUUID()}`
+    });
+    assert.equal(restored.revoked_at, null);
     await store.assign({
       tenantId: 'TNT-PLT00002',
       principalType: 'human',
@@ -165,6 +421,14 @@ test('postgres authorization assignment store preserves tenant and institution s
     await assert.rejects(
       () => store.assign({ tenantId: 'TNT-PLT00001', principalType: 'human', subject, roleId: 'missing-audit', assignedBy: 'governance-test', reason: '', traceId: 'trace-invalid' }),
       /reason must be a non-empty string/
+    );
+    await assert.rejects(
+      () => store.assign({ tenantId: 'TNT-PLT00001', principalType: 'human', subject, roleId: 'unknown-role', assignedBy: 'governance-test', reason: 'unknown role', traceId: 'trace-invalid' }),
+      /roleId is not defined by the Canon authorization catalog/
+    );
+    await assert.rejects(
+      () => store.assign({ tenantId: 'TNT-PLT00001', institutionId: 'institution-a', principalType: 'human', subject, roleId: 'global-operator', assignedBy: 'governance-test', reason: 'invalid scope', traceId: 'trace-invalid' }),
+      /global roles cannot be institution-scoped/
     );
   } finally {
     await store.close();
