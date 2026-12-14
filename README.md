@@ -21,6 +21,28 @@ See [docs/production-readiness-roadmap.md](docs/production-readiness-roadmap.md)
 
 The default Canon path is `../nexus-canon`. Set `NEXUS_CANON_PATH` when consuming a pinned checkout elsewhere. Set `NEXUS_DEV_TOKEN` for local authentication tests. Production validates bearer JWTs through the configured OIDC issuer, audience, and JWKS endpoint.
 
+## Using Nexus in an organization
+
+The current live deployment is a Digital Registrar pilot/reference slice. It
+is used by an integrating client or operator application through the secured
+HTTP API; there is not yet a general-purpose Nexus web UI.
+
+Start with the [operator usage guide](docs/operator-usage-guide.md) for the
+authentication, tenant and worker governance, accountability headers,
+dispatch body, execution lookup, idempotency, and error handling. The
+[VPS production deployment guide](docs/vps-production-deployment.md) explains
+how the AWS-hosted runtime, Cognito, PostgreSQL, TLS, backups, and Session
+Manager are operated.
+
+An organization onboards by defining a tenant, assigning a governed human
+owner and Digital Registrar worker subject, configuring the Cognito claims,
+and placing the subject in the authorization registry. A client then
+authenticates, dispatches an enrollment payload, stores the returned
+`execution_id`, and performs a tenant-scoped audit lookup. The current static
+registry and single-VPS topology are pilot boundaries; institution-managed
+authorization, multi-instance failover, monitoring, and a user-facing
+workflow remain future work.
+
 ## Container Image and Cloud Deployment Preparation
 
 With the sibling `nexus-canon` checkout available at release `1.3.0`, build the shared dev/QA image locally:

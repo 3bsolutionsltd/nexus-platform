@@ -135,8 +135,9 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Prepare and locally validate the parameterized ACA runtime and manual migration Job template; Bicep and example parameters compile and focused configuration tests pass 5/5. The runtime stays excluded by default until migration success; this is configuration evidence only.
 - [x] Prepare a Google Cloud Run dev/QA deployment runbook covering Artifact Registry, Cloud SQL, Secret Manager, least-privilege service identities, scale-to-zero, cost controls, and migration-gated rollout; four focused configuration checks pass. No Google Cloud resources were provisioned.
 - [x] Prepare a VPS deployment profile with production Compose, private application/PostgreSQL ports, Caddy TLS termination, migration-gated startup, systemd supervision, and an offline verifier plus focused tests.
-- [ ] Deploy the VPS profile and verify DNS/TLS, firewall/private-port rules, authenticated application behavior, migration startup, restart recovery, and resource monitoring.
-- [ ] Execute encrypted off-host PostgreSQL backup/restore and record recovery-time and data-loss evidence.
+- [x] Deploy the VPS profile and verify DNS/TLS, firewall/private-port rules, authenticated application behavior, and migration-gated startup on the AWS `eu-north-1` reference VPS.
+- [x] Verify Caddy/systemd supervision, private application/PostgreSQL ports, S3 backup upload, isolated PostgreSQL restore, daily backup scheduling, and Session Manager administration on the reference VPS.
+- [ ] Verify restart recovery, resource monitoring, timer-fired backup evidence, and measured recovery-time/data-loss objectives.
 - [x] Provide recovery runbook, validate CycloneDX SBOM generation for `nexus-platform` `0.1.0` (CycloneDX 1.5, 31 components), AMIS certification, and release gate.
 - [ ] Verify multi-instance operation, distributed ownership, ingress, and failure recovery on the approved VPS topology.
 - [ ] Add ingress/TLS, secret management, distributed rate limiting, network policy, and scaling.
@@ -172,4 +173,6 @@ This checklist tracks verified runtime capability separately from remaining plat
 
 ## Current Next Slice
 
-- [ ] Deploy the VPS profile and complete the first live smoke, restart, backup/restore, and external authorization-provider checks; local profile validation is complete, but no live VPS evidence is verified.
+- [x] Complete the first live AWS VPS smoke, authenticated Digital Registrar dispatch, encrypted off-host backup, isolated restore, and Session Manager access checks.
+- [ ] Verify the scheduled backup after a timer-fired run and add restart/resource monitoring evidence.
+- [ ] Add and live-test the `nexus:execution:read` audit permission, then prioritize monitoring/alerting and institution-managed authorization.

@@ -1,7 +1,11 @@
 # VPS deployment profile
 
-This profile runs the Nexus Platform behind Caddy on a Linux VPS. It is a
-deployment template, not proof of a completed VPS deployment.
+This profile runs the Nexus Platform behind Caddy on a Linux VPS. For the
+verified AWS deployment history and operator workflow, see
+[`docs/vps-production-deployment.md`](../../docs/vps-production-deployment.md)
+and [`docs/operator-usage-guide.md`](../../docs/operator-usage-guide.md).
+The profile remains a template for other environments; the linked documents
+record the current reference deployment evidence.
 
 ## Required host layout
 

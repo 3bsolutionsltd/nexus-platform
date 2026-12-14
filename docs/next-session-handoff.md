@@ -1,18 +1,32 @@
 # Nexus Platform Next-Session Hand-off
 
-## Current Session Status (2026-12-11)
+## Current Session Status (2026-12-14)
 
-The latest discussion separates product development from production deployment:
+The AWS reference deployment is live and healthy:
 
-- Local development and integration testing should continue to use Docker Compose with disposable PostgreSQL state and the pinned Canon `1.3.0` release.
-- A Linux VPS is now the active deployment target. The local profile is in `deploy/vps/README.md` and uses Docker Compose, Caddy TLS, private app/PostgreSQL networking, migration-gated startup, and systemd supervision.
-- `npm run verify:vps` and the four focused VPS deployment tests pass. No live VPS deployment, DNS/TLS check, backup/restore exercise, or restart/failover smoke test has been run.
-- Google Cloud and Azure deployment artifacts remain historical preparation work and are not the active readiness path.
+- AWS `eu-north-1`, Ubuntu 26.04.1 LTS, EC2 `t3.small`, Elastic IP
+  `51.21.52.232`, and DNS `platform.3bs.ltd`.
+- Caddy terminates HTTPS on ports 80/443; application and PostgreSQL ports
+  remain private.
+- Docker Compose applies migrations before application startup, and systemd
+  supervises the Compose stack.
+- Cognito JWT validation and governed Digital Registrar dispatch work end to
+  end. The verified Canon worker is `DW-AMIS-REGISTRAR-01`.
+- PostgreSQL execution persistence works. An encrypted S3 custom-format backup
+  was uploaded and restored successfully into an isolated database.
+- A daily systemd backup timer is enabled. AWS Systems Manager Session Manager
+  access is verified, and public SSH has been removed.
+- Google Cloud and Azure artifacts remain preparation work and are not the
+  active deployment path.
+
+Do not store or repeat passwords, client secrets, JWTs, Cognito subjects, AWS
+credentials, or private keys in this handoff.
 
 ### Current Evidence Position
 
 - PostgreSQL execution stores expose a tenant/key advisory-lock transaction boundary used by registrar dispatch, with lookup and save bound to the lock transaction. `npm test` passes 182/182 and all 26 PostgreSQL adapter tests pass in a Node `20-alpine` container on the Compose network after migrations `001` through `019` were applied to a fresh disposable volume. Tests verify two registrar/store instances serialize same-tenant dispatches, same keys remain independent across tenants, and a failed transaction rolls back and releases its lock. The migration runner also pins each migration transaction and ledger write to one client; isolated-schema coverage confirms commit and rollback behavior after an injected ledger failure. No migration was added. This is local database evidence; managed multi-replica deployment and failover evidence remain open.
 - Local image and Compose evidence is complete, including healthy `/health` and `/ready`, hardened container settings, migrations `001` through `019`, and live Compose-network PostgreSQL validation `26/26`.
+- Live deployment evidence now covers DNS/TLS, firewall/private-port rules, migration-gated startup, authenticated dispatch, PostgreSQL persistence, S3 backup, isolated restore, daily timer configuration, and Session Manager access.
 - `npm run build:aca-image` builds image `nexus-platform:devqa` with the pinned Canon runtime manifest and authorization catalog required at startup; focused packaging tests pass 2/2 and the container returns HTTP 200 from `/health`. The image is in Azure ACR pending the Google transition.
 - Current workstation validation (2026-11-19): `npm run check` passes; `npm test` passes 193/193, including four focused Google Cloud deployment-runbook checks; AMIS certification and release validation pass; the high-severity dependency audit passes with one moderate `fast-uri` advisory. No PostgreSQL test rerun was needed for this runbook-only slice; the previously recorded Compose-network PostgreSQL run passed 26/26.
 - CycloneDX SBOM generation is complete with 31 components. Authenticated container scanning, signed artifacts, and artifact retention remain open because Docker Scout authentication has not been completed.
@@ -20,7 +34,19 @@ The latest discussion separates product development from production deployment:
 
 The historical verification notes below are retained for traceability. This section and the roadmap's current next-slice section govern continuation decisions.
 
-Latest VPS preparation evidence (2026-12-11): `deploy/vps/` provides a production Compose profile with private application and PostgreSQL ports, Caddy TLS termination, migration-gated startup, hardened application settings, and systemd supervision. `npm run verify:vps` and four focused VPS deployment tests pass. No live VPS deployment, DNS/TLS check, backup/restore exercise, restart recovery, resource monitoring, or external provider availability is verified.
+Latest VPS evidence (2026-12-14): `deploy/vps/` is running on the AWS reference host. `npm run verify:vps` and four focused VPS deployment tests pass. Restart recovery, resource monitoring, timer-fired backup evidence, measured RTO/RPO, and external provider availability remain open.
+
+### Recommended next work
+
+1. Add `nexus:execution:read` to the controlled pilot claims, obtain a fresh
+   token, and verify tenant-scoped `GET /v1/executions/{execution_id}`.
+2. Confirm one timer-fired backup object and record its timestamp and size.
+3. Test container restart recovery and add host/container monitoring and alerts.
+4. Replace the static pilot authorization registry with an
+   institution-managed provider before onboarding additional organizations.
+5. Keep multi-instance failover, PITR/HA, managed worker sandboxing, and
+   production-scale external providers unchecked until deployment evidence
+   exists.
 
 ## Repository Boundary
 

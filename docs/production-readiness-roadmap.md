@@ -9,8 +9,9 @@ The Canon is the contract and governance source of truth. `nexus-platform` is th
 ## Current Environment Strategy (2026-12-11)
 
 - Use Docker Compose with disposable PostgreSQL state and pinned Canon `1.3.0` for daily development and local integration testing.
-- Use a Linux VPS as the next deployment target. The `deploy/vps/` profile uses Docker Compose, private application/PostgreSQL networking, Caddy TLS termination, a migration-gated application start, and systemd supervision.
-- The VPS profile is locally validated offline only. A live VPS still requires DNS/TLS, firewall, authenticated runtime, backup/restore, restart recovery, resource monitoring, and deployment smoke evidence.
+- Use the AWS Linux VPS as the current reference deployment target. The `deploy/vps/` profile uses Docker Compose, private application/PostgreSQL networking, Caddy TLS termination, a migration-gated application start, and systemd supervision.
+- The reference VPS in `eu-north-1` now has verified DNS/TLS, private-port rules, Cognito-authenticated Digital Registrar dispatch, PostgreSQL persistence, S3 backup/isolated restore, daily backup scheduling, and Session Manager administration.
+- Restart recovery, resource monitoring, timer-fired backup evidence, measured RTO/RPO, multi-instance failover, and external authorization-provider operations remain open.
 - The existing Google Cloud and Azure profiles remain historical preparation artifacts and are not the active deployment path.
 
 ## Execution Workflow
@@ -243,7 +244,7 @@ The runtime now uses versioned migrations through `018_add_nexus_token_revocatio
 - Immutable audit rules.
 - Retention, archival, and deletion policies.
 - Encryption in transit and at rest.
-- Recovery runbook and release-artifact presence check are implemented; backup, restore, point-in-time recovery, and high-availability exercise evidence remain.
+- Recovery runbook and release-artifact presence check are implemented; encrypted S3 backup and isolated PostgreSQL restore are verified on the reference VPS, while point-in-time recovery and high-availability exercise evidence remain.
 - High-availability PostgreSQL deployment.
 
 ### 4. Deployment and platform infrastructure
