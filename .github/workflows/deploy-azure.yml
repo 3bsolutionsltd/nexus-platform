@@ -91,7 +91,7 @@ jobs:
           tags: ${{ vars.ACR_LOGIN_SERVER }}/nexus-platform:${{ github.sha }}
 
       - name: Scan release image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           image-ref: ${{ vars.ACR_LOGIN_SERVER }}/nexus-platform:${{ github.sha }}
           format: json
