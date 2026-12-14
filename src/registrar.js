@@ -67,9 +67,10 @@ function createDefaultCapacityRegistry(environment) {
   return process.env.DATABASE_URL ? new PostgresCapacityRegistry() : new MemoryCapacityRegistry();
 }
 
-export function createRegistrarService({ executionStore = createDefaultExecutionStore(), identityProvider = null, createIdentityProviderImpl = createIdentityProvider, revocationStore = null, createRevocationRetentionSchedulerImpl = options => new TokenRevocationRetentionScheduler(options), revocationCleanupIntervalMs = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_INTERVAL_MS || 15 * 60 * 1000), revocationCleanupBatchSize = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_BATCH_SIZE || 1000), onRevocationCleanupLeaseSkipped = null, onRevocationCleanupError = null, metrics = null, environment = process.env.NODE_ENV, authorizationRegistry = createAuthorizationRegistry(environment), authorizationAssignmentProvider = null, authorizationAssignmentStore = null, createAuthorizationAssignmentStoreImpl = options => new PostgresAuthorizationAssignmentStore(options), capacityRegistry = createDefaultCapacityRegistry(environment), instanceId = process.env.NEXUS_INSTANCE_ID || null, workerCapacity = Number(process.env.NEXUS_WORKER_CAPACITY || 1), heartbeatIntervalMs = Number(process.env.NEXUS_CAPACITY_HEARTBEAT_MS || 15_000) } = {}) {
+export function createRegistrarService({ executionStore = createDefaultExecutionStore(), identityProvider = null, createIdentityProviderImpl = createIdentityProvider, revocationStore = null, createRevocationRetentionSchedulerImpl = options => new TokenRevocationRetentionScheduler(options), revocationCleanupIntervalMs = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_INTERVAL_MS || 15 * 60 * 1000), revocationCleanupBatchSize = Number(process.env.NEXUS_TOKEN_REVOCATION_CLEANUP_BATCH_SIZE || 1000), onRevocationCleanupLeaseSkipped = null, onRevocationCleanupError = null, metrics = null, environment = process.env.NODE_ENV, authorizationRegistry = null, authorizationAssignmentProvider = null, authorizationAssignmentStore = null, createAuthorizationAssignmentStoreImpl = options => new PostgresAuthorizationAssignmentStore(options), capacityRegistry = createDefaultCapacityRegistry(environment), instanceId = process.env.NEXUS_INSTANCE_ID || null, workerCapacity = Number(process.env.NEXUS_WORKER_CAPACITY || 1), heartbeatIntervalMs = Number(process.env.NEXUS_CAPACITY_HEARTBEAT_MS || 15_000) } = {}) {
+  const activeAuthorizationRegistry = authorizationRegistry || createAuthorizationRegistry(environment);
   const activeRevocationStore = revocationStore || (!identityProvider && environment === 'production' ? new PostgresTokenRevocationStore() : null);
-  const activeAuthorizationAssignmentStore = authorizationAssignmentStore || (!authorizationAssignmentProvider && environment === 'production' && process.env.DATABASE_URL
+  const activeAuthorizationAssignmentStore = authorizationAssignmentStore || (!authorizationAssignmentProvider && !authorizationRegistry && environment === 'production' && process.env.DATABASE_URL
     ? createAuthorizationAssignmentStoreImpl({ canonRelease: manifest.version })
     : null);
   const activeAuthorizationAssignmentProvider = authorizationAssignmentProvider || (activeAuthorizationAssignmentStore
@@ -87,7 +88,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
   const activeIdentityProvider = identityProvider || createIdentityProviderImpl({
     isTokenRevoked: activeRevocationStore ? ({ claims }) => activeRevocationStore.isRevoked(claims.jti) : null
   });
-  const securityGovernance = createSecurityGovernanceMiddleware({ authorizationRegistry, executingWorker: EXECUTING_WORKER, tenantPattern: TENANT_PATTERN });
+  const securityGovernance = createSecurityGovernanceMiddleware({ authorizationRegistry: activeAuthorizationRegistry, executingWorker: EXECUTING_WORKER, tenantPattern: TENANT_PATTERN });
   const agentRuntime = new AgentRuntime();
   const orchestrationEngine = new OrchestrationEngine({ agentRuntime, capacityRegistry, instanceId });
   const decisionEngine = new DecisionEngine({ minimumConfidence: MINIMUM_CONFIDENCE });
@@ -155,7 +156,7 @@ export function createRegistrarService({ executionStore = createDefaultExecution
     const authorizationContext = await resolveRolePermissions({
       context: createAuthorizationContext(result.claims),
       catalog: authorizationCatalog,
-      authorizationRegistry: activeAuthorizationAssignmentProvider || authorizationRegistry,
+      authorizationRegistry: activeAuthorizationAssignmentProvider || activeAuthorizationRegistry,
       production: true
     });
     return {
