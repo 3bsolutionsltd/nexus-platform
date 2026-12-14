@@ -51,6 +51,36 @@ sudo systemctl enable --now nexus-platform
 sudo systemctl status nexus-platform
 ```
 
+## Administrative access through Systems Manager
+
+After attaching an instance role with `AmazonSSMManagedInstanceCore` and
+confirming a Session Manager shell, remove the public SSH rule from the
+instance security group. Keep only the public HTTP and HTTPS rules. The
+instance can then be administered without depending on an administrator's
+changing public IP address.
+
+Use the AWS Console at **Systems Manager → Session Manager → Start session**,
+or start a session from Windows PowerShell with the AWS CLI and Session Manager
+Plugin installed and an operator identity permitted to call
+`ssm:StartSession`:
+
+```powershell
+aws ssm start-session `
+  --target INSTANCE_ID `
+  --region eu-north-1
+```
+
+The EC2 instance role is not used by the local PowerShell terminal. Do not use
+the deployment `.pem` key, Cognito client secret, or EC2 role credentials on
+the administrator workstation. Verify access from the session with:
+
+```sh
+whoami
+hostname
+cd /opt/nexus-platform
+curl --fail https://platform.example.com/ready
+```
+
 ## Release and rollback
 
 Pull and verify the approved image and Canon release before changing
