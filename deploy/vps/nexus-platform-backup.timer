@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Nexus Platform PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=nexus-platform-backup.service
+
+[Install]
+WantedBy=timers.target

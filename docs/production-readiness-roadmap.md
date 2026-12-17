@@ -42,6 +42,11 @@ The Digital Registrar slice currently provides:
 - The assignment-provider adapter also supports an opt-in bounded freshness cache for validated healthy responses; cache entries expire deterministically, are capacity-bounded, and are not used while the provider circuit is open.
 - Assignment-provider cache hits, provider failures, and circuit openings now emit Prometheus counters through registrar composition; deployed monitoring and alert evidence remain open.
 - Registrar composition now has focused coverage proving the supplied metrics registry receives assignment-provider cache-hit telemetry; deployed metric collection remains open.
+- Registrar composition coverage now also exercises assignment-provider failure and circuit-open callbacks through the supplied Prometheus registry; deployed scrape, alert delivery, and live firing evidence remain open.
+- VPS offline alert validation now checks authorization-provider failure/circuit expressions, one-minute persistence, warning/critical severity, and operator annotations; live scrape and firing evidence remain open.
+- VPS offline resilience validation now checks restart policies and application PID/memory/CPU bounds; live restart recovery, host/container monitoring, and measured RTO/RPO evidence remain open.
+- VPS resource-alert validation now covers sustained application memory pressure and low root-filesystem availability thresholds; exporter deployment, live scraping, and alert delivery remain open.
+- VPS backup-profile preparation now provides a persistent daily systemd timer, atomic custom-format dumps, migration-version metadata, and checksums with restrictive permissions; timer-fired execution, off-host upload, restore, and RTO/RPO evidence remain open.
 - The VPS Prometheus alert baseline now covers authorization-provider failures and circuit openings; alert delivery and firing remain unverified until exercised on the reference host.
 - The durable assignment store exposes tenant-scoped active and historical assignment listing for future administration surfaces; no public mutation/read API is claimed without a Canon contract.
 - The durable assignment store exposes bounded tenant-scoped immutable assignment-event retrieval for future audit/compliance surfaces; live persistence evidence remains open.
@@ -56,6 +61,7 @@ The Digital Registrar slice currently provides:
 - Organization, institution, and department lifecycle reads now return persisted `updated_by` metadata alongside status and timestamps; live audit-read evidence remains open.
 - Forward-only migration `031` adds tenant/entity/assignment audit-read indexes for bounded event retrieval; query-plan and live workload evidence remain open.
 - The PostgreSQL suite now explicitly gates the complete Phase 2 migration range `020`–`031` and verifies all three audit-read indexes through `pg_indexes` when a database is available; local execution remains skipped without `DATABASE_URL`.
+- Disposable PostgreSQL 16 validation now applies migrations `001` through `031` and passes all 29 PostgreSQL integration tests, including Phase 2 tenant/institution isolation, lifecycle transitions, assignment restoration, append-only audit triggers, and audit-read index metadata; managed database, deployed, and live operational evidence remains open.
 - Tenant-scoped audit retrieval.
 - `/health` liveness and `/ready` persistence readiness probes.
 - Request IDs and structured HTTP logs.

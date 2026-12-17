@@ -303,15 +303,18 @@ test('postgres authorization assignment store preserves tenant and institution s
       roles: [
         { id: 'tenant-operator', principal_types: ['human'], scope: 'tenant' },
         { id: 'institution-operator', principal_types: ['human'], scope: 'tenant' },
+        { id: 'other-tenant-role', principal_types: ['human'], scope: 'tenant' },
         { id: 'global-operator', principal_types: ['human'], scope: 'global' }
       ]
     }
   });
   const subject = `subject-${crypto.randomUUID()}`;
+  const tenantId = `TNT-${crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+  const otherTenantId = `TNT-${crypto.randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
 
   try {
     await store.assign({
-      tenantId: 'TNT-PLT00001',
+      tenantId,
       principalType: 'human',
       subject,
       roleId: 'tenant-operator',
@@ -320,7 +323,7 @@ test('postgres authorization assignment store preserves tenant and institution s
       traceId: `trace-${crypto.randomUUID()}`
     });
     await store.assign({
-      tenantId: 'TNT-PLT00001',
+      tenantId,
       institutionId: 'institution-a',
       principalType: 'human',
       subject,
@@ -330,7 +333,7 @@ test('postgres authorization assignment store preserves tenant and institution s
       traceId: `trace-${crypto.randomUUID()}`
     });
     const revoked = await store.unassign({
-      tenantId: 'TNT-PLT00001',
+      tenantId,
       institutionId: 'institution-a',
       principalType: 'human',
       subject,
@@ -341,18 +344,18 @@ test('postgres authorization assignment store preserves tenant and institution s
     });
     assert.equal(revoked.revoked_by, 'governance-test');
     assert.deepEqual((await store.resolveAssignments({
-      tenant_id: 'TNT-PLT00001',
+      tenant_id: tenantId,
       institution_id: 'institution-a',
       principal_type: 'human',
       subject
     })).assignments.map(assignment => assignment.role_id), ['tenant-operator']);
-    assert.deepEqual((await store.listAssignments({ tenantId: 'TNT-PLT00001' })).map(assignment => assignment.role_id), ['tenant-operator']);
-    assert.equal((await store.listAssignments({ tenantId: 'TNT-PLT00001', includeRevoked: true })).length, 2);
-    const assignmentEvents = await store.listAssignmentEvents({ tenantId: 'TNT-PLT00001', limit: 10 });
-    assert.equal(assignmentEvents.length, 4);
-    assert.equal(assignmentEvents.filter(event => event.event_type === 'assigned').length, 3);
+    assert.deepEqual((await store.listAssignments({ tenantId })).map(assignment => assignment.role_id), ['tenant-operator']);
+    assert.equal((await store.listAssignments({ tenantId, includeRevoked: true })).length, 2);
+    const assignmentEvents = await store.listAssignmentEvents({ tenantId, limit: 10 });
+    assert.equal(assignmentEvents.length, 3);
+    assert.equal(assignmentEvents.filter(event => event.event_type === 'assigned').length, 2);
     assert.equal(assignmentEvents.filter(event => event.event_type === 'unassigned').length, 1);
-    assert.ok(assignmentEvents.every(event => event.tenant_id === 'TNT-PLT00001' && event.reason && event.trace_id));
+    assert.ok(assignmentEvents.every(event => event.tenant_id === tenantId && event.reason && event.trace_id));
     const auditPool = new pg.Pool({ connectionString });
     try {
       await assert.rejects(
@@ -373,7 +376,7 @@ test('postgres authorization assignment store preserves tenant and institution s
       await auditPool.end();
     }
     const restored = await store.assign({
-      tenantId: 'TNT-PLT00001',
+      tenantId,
       institutionId: 'institution-a',
       principalType: 'human',
       subject,
@@ -383,8 +386,11 @@ test('postgres authorization assignment store preserves tenant and institution s
       traceId: `trace-${crypto.randomUUID()}`
     });
     assert.equal(restored.revoked_at, null);
+    const restoredAssignmentEvents = await store.listAssignmentEvents({ tenantId, limit: 10 });
+    assert.equal(restoredAssignmentEvents.length, 4);
+    assert.equal(restoredAssignmentEvents.filter(event => event.event_type === 'assigned').length, 3);
     await store.assign({
-      tenantId: 'TNT-PLT00002',
+      tenantId: otherTenantId,
       principalType: 'human',
       subject,
       roleId: 'other-tenant-role',
@@ -394,14 +400,14 @@ test('postgres authorization assignment store preserves tenant and institution s
     });
 
     const tenantAssignments = await store.resolveAssignments({
-      tenant_id: 'TNT-PLT00001',
+      tenant_id: tenantId,
       principal_type: 'human',
       subject
     });
     assert.deepEqual(tenantAssignments.assignments.map(assignment => assignment.role_id), ['tenant-operator']);
 
     const institutionAssignments = await store.resolveAssignments({
-      tenant_id: 'TNT-PLT00001',
+      tenant_id: tenantId,
       institution_id: 'institution-a',
       principal_type: 'human',
       subject
@@ -409,7 +415,7 @@ test('postgres authorization assignment store preserves tenant and institution s
     assert.deepEqual(institutionAssignments.assignments.map(assignment => assignment.role_id), ['tenant-operator', 'institution-operator']);
 
     const otherTenantAssignments = await store.resolveAssignments({
-      tenant_id: 'TNT-PLT00002',
+      tenant_id: otherTenantId,
       principal_type: 'human',
       subject
     });
@@ -419,15 +425,15 @@ test('postgres authorization assignment store preserves tenant and institution s
       /tenantId must match TNT-XXXXXXXX/
     );
     await assert.rejects(
-      () => store.assign({ tenantId: 'TNT-PLT00001', principalType: 'human', subject, roleId: 'missing-audit', assignedBy: 'governance-test', reason: '', traceId: 'trace-invalid' }),
+      () => store.assign({ tenantId, principalType: 'human', subject, roleId: 'missing-audit', assignedBy: 'governance-test', reason: '', traceId: 'trace-invalid' }),
       /reason must be a non-empty string/
     );
     await assert.rejects(
-      () => store.assign({ tenantId: 'TNT-PLT00001', principalType: 'human', subject, roleId: 'unknown-role', assignedBy: 'governance-test', reason: 'unknown role', traceId: 'trace-invalid' }),
+      () => store.assign({ tenantId, principalType: 'human', subject, roleId: 'unknown-role', assignedBy: 'governance-test', reason: 'unknown role', traceId: 'trace-invalid' }),
       /roleId is not defined by the Canon authorization catalog/
     );
     await assert.rejects(
-      () => store.assign({ tenantId: 'TNT-PLT00001', institutionId: 'institution-a', principalType: 'human', subject, roleId: 'global-operator', assignedBy: 'governance-test', reason: 'invalid scope', traceId: 'trace-invalid' }),
+      () => store.assign({ tenantId, institutionId: 'institution-a', principalType: 'human', subject, roleId: 'global-operator', assignedBy: 'governance-test', reason: 'invalid scope', traceId: 'trace-invalid' }),
       /global roles cannot be institution-scoped/
     );
   } finally {

@@ -100,6 +100,18 @@ Latest Phase 2 audit-read index preparation (2026-12-14): added migration `031_a
 
 Latest Phase 2 audit-read migration gate (2026-12-14): `test/postgres-store.test.js` now verifies the complete migration ledger range `020` through `031` and all three audit-read indexes through PostgreSQL system metadata. The test is included in CI after `npm run db:migrate`, but remains skipped locally without `DATABASE_URL`.
 
+Latest Phase 2 disposable PostgreSQL verification (2026-12-16): a disposable PostgreSQL 16 Compose instance applied migrations `001` through `031`, and all 29 PostgreSQL integration tests passed. This verified Phase 2 tenant/institution isolation, organization/institution/department lifecycle transitions, assignment revocation/restoration, audit-event retrieval, append-only triggers, and audit-read indexes. The disposable database was removed afterward; managed database, deployed monitoring, and live operational evidence remain open.
+
+Latest Phase 2 authorization observability composition verification (2026-12-17): registrar-boundary coverage now exercises provider failure and circuit-open callbacks through the supplied Prometheus registry, alongside the existing cache-hit assertion. Local metric emission is verified; deployed scrape, alert delivery, and live alert-firing evidence remain open.
+
+Latest Phase 2 provider-alert baseline verification (2026-12-17): VPS offline coverage now validates provider-failure and circuit-open Prometheus expressions, persistence windows, warning/critical severity, and operator-facing annotations. Live scraping, alert delivery, and alert firing remain deployment-blocked.
+
+Latest VPS resilience-profile verification (2026-12-17): offline coverage now enforces `unless-stopped` restart policies for app, PostgreSQL, and Caddy plus application PID, memory, and CPU bounds. Live restart recovery, host/container resource monitoring, timer-fired backup evidence, and measured RTO/RPO remain open.
+
+Latest VPS resource-alert baseline verification (2026-12-17): Prometheus rules now cover application container memory above 90% of its configured limit and VPS root filesystem availability below 15%, both sustained for 5 minutes with warning/critical severity respectively. Exporter deployment, live scraping, and alert delivery remain open.
+
+Latest VPS backup-profile preparation (2026-12-17): added `nexus-platform-backup.service`, `nexus-platform-backup.timer`, and an atomic custom-format dump wrapper that records the migration version and SHA-256 checksum with mode `0600` artifacts. Timer-fired execution, off-host upload, isolated restore, and measured RTO/RPO remain open.
+
 ## Repository Boundary
 
 Work in `C:\Users\DELL\nexus-platform` for executable runtime changes.

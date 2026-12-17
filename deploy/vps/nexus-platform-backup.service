@@ -1,0 +1,10 @@
+[Unit]
+Description=Nexus Platform PostgreSQL backup
+Requires=docker.service
+After=docker.service nexus-platform.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/nexus-platform
+Environment=NEXUS_ROOT_DIR=/opt/nexus-platform
+ExecStart=/opt/nexus-platform/deploy/vps/nexus-platform-backup.sh

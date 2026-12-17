@@ -637,6 +637,36 @@ test('registrar exposes assignment-provider cache metrics through the supplied r
   }
 });
 
+test('registrar exposes assignment-provider failure and circuit metrics through the supplied registry', async () => {
+  const metrics = new MetricsRegistry();
+  const assignmentStore = {
+    async resolveAssignments() {
+      throw new Error('assignment provider unavailable');
+    },
+    async ready() {},
+    async close() {}
+  };
+  const service = createRegistrarService({
+    environment: 'production',
+    executionStore: new MemoryExecutionStore(),
+    identityProvider: { verify: async () => ({ ...claims, nexus_permissions: [], nexus_roles: ['nexus:role:tenant-operator'] }) },
+    authorizationAssignmentStore: assignmentStore,
+    metrics
+  });
+  try {
+    const results = await Promise.all([
+      service.authenticateRequest(dispatchHeaders()),
+      service.authenticateRequest(dispatchHeaders()),
+      service.authenticateRequest(dispatchHeaders())
+    ]);
+    assert.ok(results.every(result => result.authorizationError === 'ROLE_ASSIGNMENT_DENIED'));
+    assert.match(metrics.toPrometheus(), /nexus_authorization_provider_failures_total 3/);
+    assert.match(metrics.toPrometheus(), /nexus_authorization_provider_circuit_opens_total 1/);
+  } finally {
+    await service.close();
+  }
+});
+
 test('production identity provider wires issuer, audience, and rotating JWKS source', async () => {
   let jwksUrl;
   let verification;

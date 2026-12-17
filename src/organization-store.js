@@ -53,15 +53,12 @@ function validateOrganizationTransition(currentStatus, nextStatus) {
 }
 
 function validateDepartmentTransition(currentStatus, nextStatus) {
-  if (!DEPARTMENT_STATUSES.has(nextStatus)) {
-    throw new TypeError('status is unsupported');
-  }
   const allowed = {
     active: new Set(['suspended', 'archived']),
     suspended: new Set(['active', 'archived']),
     archived: new Set()
   };
-  if (!allowed[currentStatus]?.has(nextStatus)) {
+  if (!DEPARTMENT_STATUSES.has(currentStatus) || !allowed[currentStatus].has(nextStatus)) {
     throw new Error(`department status cannot transition from ${currentStatus} to ${nextStatus}`);
   }
 }

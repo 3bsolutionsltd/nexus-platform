@@ -63,3 +63,31 @@ groups:
         annotations:
           summary: "Nexus authorization-provider circuit opened"
           description: "The authorization-provider circuit opened in the last 5 minutes and authorization requests may be denied until recovery."
+
+      - alert: NexusApplicationMemoryPressure
+        expr: >
+          (
+            container_memory_working_set_bytes{container_label_com_docker_compose_service="app"}
+            /
+            clamp_min(container_spec_memory_limit_bytes{container_label_com_docker_compose_service="app"}, 1)
+          ) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nexus application container memory pressure"
+          description: "The Nexus application container has used more than 90% of its configured memory limit for 5 minutes."
+
+      - alert: NexusHostFilesystemSpaceLow
+        expr: >
+          (
+            node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+            /
+            clamp_min(node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}, 1)
+          ) < 0.15
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nexus VPS filesystem space is low"
+          description: "The VPS root filesystem has less than 15% available space for 5 minutes."
