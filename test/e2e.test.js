@@ -8,7 +8,7 @@ import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import { MemoryExecutionStore } from '../src/execution-store.js';
 import { createRegistrarService, EXECUTING_WORKER } from '../src/registrar.js';
-import { createServer } from '../src/server.js';
+import { createServer, sanitizeLogPath } from '../src/server.js';
 import { MemoryCapacityRegistry } from '../src/capacity-registry.js';
 import { CommunicationEngine } from '../src/communication-engine.js';
 import { IntegrationFabric } from '../src/integration-fabric.js';
@@ -828,6 +828,11 @@ test('metrics endpoint exposes request and error counters', async () => {
   assert.match(response.headers.get('content-type'), /text\/plain/);
   assert.match(output, /nexus_http_requests_total\{method="GET",status_code="200"\} \d+/);
   assert.match(output, /nexus_http_errors_total\{method="POST",status_code="400"\} \d+/);
+});
+
+test('HTTP log paths omit query strings that may contain sensitive values', () => {
+  assert.equal(sanitizeLogPath('/v1/executions/exec-001?access_token=secret-value&student_id=STU-001'), '/v1/executions/exec-001');
+  assert.equal(sanitizeLogPath('http://['), '[invalid-path]');
 });
 
 test('runtime audit and error payloads conform to Canon JSON schemas', async () => {

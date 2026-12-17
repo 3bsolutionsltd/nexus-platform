@@ -1,6 +1,6 @@
 # Nexus Platform Next-Session Hand-off
 
-## Current Session Status (2026-12-14)
+## Current Session Status (2026-12-17)
 
 The AWS reference deployment is live and healthy:
 
@@ -34,17 +34,29 @@ credentials, or private keys in this handoff.
 
 The historical verification notes below are retained for traceability. This section and the roadmap's current next-slice section govern continuation decisions.
 
+### Authoritative phase snapshot
+
+| Phase | Current status | Remaining gate |
+| --- | --- | --- |
+| Phase 1 — Operational Registrar | Locally hardened and deployed; live closure incomplete | Run live audit-reader verification, restart recovery, timer-fired backup/restore, monitoring, and measured RTO/RPO checks |
+| Phase 2 — Organization Governance | Local implementation complete through migrations `020`–`031`; disposable PostgreSQL validation passes `29/29` | Obtain deployed migration, provider-availability, monitoring, and live tenant-isolation evidence |
+| Phase 3 — Organization Portal | Not started | Define and release Canon administration contracts before adding public APIs or UI |
+| Phase 4 — Worker Platform | Local four-sector reference workers certified | Validate distributed dispatch, sandboxing, capacity, and production deployment |
+| Phase 5 — Multi-Instance Resilience | Preparation only | Add replicas, managed PostgreSQL HA/PITR, ingress, distributed ownership, and failover evidence |
+| Phase 6 — Compliance and Assurance | Partial local hardening | Complete deployed log controls, PII redaction, audit exports, retention, rotation, and formal assurance workflows |
+
+Current local validation is `npm test` **218/218**, with `npm run check`, `npm run validate:contract`, `npm run verify:vps`, `npm run certify:amis`, and `npm run release:check` passing. `npm run test:postgres` remains unavailable without `DATABASE_URL`; the recorded disposable PostgreSQL evidence is `29/29`. The dependency audit has no high/critical findings and retains the known moderate `fast-uri` advisory.
+
 Latest VPS evidence (2026-12-14): `deploy/vps/` is running on the AWS reference host. `npm run verify:vps` and four focused VPS deployment tests pass. Restart recovery, resource monitoring, timer-fired backup evidence, measured RTO/RPO, and external provider availability remain open.
 
 ### Recommended next work
 
-1. Add `nexus:execution:read` to the controlled pilot claims, obtain a fresh
-   token, and verify tenant-scoped `GET /v1/executions/{execution_id}`.
-2. Confirm one timer-fired backup object and record its timestamp and size.
-3. Test container restart recovery and add host/container monitoring and alerts.
-4. Replace the static pilot authorization registry with an
-   institution-managed provider before onboarding additional organizations.
-5. Keep multi-instance failover, PITR/HA, managed worker sandboxing, and
+1. Use the approved Session Manager path to run the live audit-reader,
+   restart-recovery, timer-fired backup/restore, monitoring, and RTO/RPO checks.
+2. Record those results in `docs/phase-1-slo-and-verification.md` and update
+   only the corresponding checklist items.
+3. Keep Phase 3 blocked until Canon administration contracts are released.
+4. Keep multi-instance failover, PITR/HA, managed worker sandboxing, and
    production-scale external providers unchecked until deployment evidence
    exists.
 
@@ -111,6 +123,12 @@ Latest VPS resilience-profile verification (2026-12-17): offline coverage now en
 Latest VPS resource-alert baseline verification (2026-12-17): Prometheus rules now cover application container memory above 90% of its configured limit and VPS root filesystem availability below 15%, both sustained for 5 minutes with warning/critical severity respectively. Exporter deployment, live scraping, and alert delivery remain open.
 
 Latest VPS backup-profile preparation (2026-12-17): added `nexus-platform-backup.service`, `nexus-platform-backup.timer`, and an atomic custom-format dump wrapper that records the migration version and SHA-256 checksum with mode `0600` artifacts. Timer-fired execution, off-host upload, isolated restore, and measured RTO/RPO remain open.
+
+Latest VPS backup-artifact verification (2026-12-17): added `scripts/verify-backup-artifact.js` (`npm run verify:backup`) to validate the dump/metadata filename pairing, ISO timestamp, migration version, lowercase SHA-256 format, and checksum match before an artifact is handled or restored. Focused coverage passes 2/2; timer execution, off-host upload, isolated restore, and measured RTO/RPO remain open.
+
+Latest validation after backup-artifact and log-hygiene slices (2026-12-17): `npm run check`, `npm test` (218/218), `npm run validate:contract`, `npm run verify:vps`, `npm run certify:amis`, `npm run release:check`, and `npm audit --audit-level=high` pass. The audit still reports the previously known moderate `fast-uri` advisory and no high/critical findings.
+
+Latest HTTP log-hygiene verification (2026-12-17): request completion logs now retain only the normalized URL pathname, excluding query strings that could contain tokens or PII; focused regression coverage is included in the runtime suite. Response routing and request/trace header behavior are unchanged.
 
 ## Repository Boundary
 
@@ -293,6 +311,7 @@ Latest SBOM and container-scan verification: `npm run release:sbom` emitted vali
 - Integration queue recovery, replay-safe webhook dispatch, local stale-claim recovery, inbound webhook failure recovery, generic handling of injected secret/decryptor provider failures, and authenticated envelope validation now have focused coverage; continue adding locally verifiable persistence and security tests while distributed ownership, queue monitoring, managed key storage, and encrypted inbound payload infrastructure remain open.
 - Continue the remaining locally verifiable contract, provider-authorization, load, failure-injection, and security tests; same-instance concurrent idempotency is now covered. Defer deployment smoke tests until a target environment exists.
 - Authenticate Docker Scout or provide another approved scanner, capture container findings, and add signed-artifact and retention workflow evidence; managed deployment remains separate.
+- Install the backup service and timer on the reference VPS, run `npm run verify:backup` against one produced dump, upload it to encrypted/versioned storage, and restore it into an isolated database while recording RTO/RPO.
 - When infrastructure is available, connect the Knowledge vector-index boundary to a managed vector database with concrete ANN deployment evidence.
 - Exercise the assignment provider and Kubernetes in deployed environments for external authorization, distributed revocation, and managed worker sandbox evidence.
 

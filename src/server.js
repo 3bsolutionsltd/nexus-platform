@@ -14,6 +14,14 @@ function createTraceId(request) {
   return request.headers['x-trace-id'] || crypto.randomUUID();
 }
 
+export function sanitizeLogPath(requestUrl) {
+  try {
+    return new URL(requestUrl, 'http://nexus.invalid').pathname;
+  } catch {
+    return '[invalid-path]';
+  }
+}
+
 function sendJson(response, statusCode, body) {
   const normalizedBody = statusCode >= 400 && body && typeof body === 'object' && typeof body.error_code === 'string'
     ? {
@@ -113,7 +121,7 @@ export function createServer({ service = null, knowledgeEmbeddingProvider = null
         request_id: response.requestId,
         trace_id: response.traceId,
         method: request.method,
-        path: request.url,
+        path: sanitizeLogPath(request.url),
         status_code: response.statusCode,
         duration_ms: Date.now() - startedAt
       }));
