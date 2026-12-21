@@ -44,6 +44,18 @@ obtains and renews TLS certificates for `NEXUS_DOMAIN`; DNS must point to the
 VPS before the first start. The `NEXUS_AUTHORIZATION_REGISTRY` value must be
 the approved provider configuration, not a development placeholder.
 
+Before the next maintenance-window restart, format the live Caddyfile with the
+installed Caddy binary and validate the resulting configuration:
+
+```sh
+sudo caddy fmt --overwrite /opt/nexus-platform/deploy/vps/Caddyfile
+sudo caddy validate --config /opt/nexus-platform/deploy/vps/Caddyfile
+```
+
+The repository Caddyfile is already in the expected formatted layout; this
+command must be run on the target host to clear a deployment-local formatting
+warning.
+
 ## systemd supervision
 
 Install the included unit after reviewing its paths:
@@ -101,6 +113,15 @@ minimum, run a scheduled `pg_dump --format=custom` against the `postgres`
 service, retain the migration version with the backup metadata, and regularly
 restore into an isolated database. A backup that has not been restored is not
 recovery evidence.
+
+For the reference AWS host, review `cloudwatch-alarms.yml` to provision the
+EC2 status-check and CPU alarms plus an SNS topic. Supply
+`NotificationEmail` only for an approved destination; the recipient must
+confirm the SNS subscription after stack creation. Install
+`nexus-platform-backup-failure.service` alongside the backup service and set
+`NEXUS_BACKUP_ALERT_TOPIC_ARN` in a root-readable environment file outside the
+repository. The failure hook requires the AWS CLI and the instance role to
+permit `sns:Publish` to the approved topic.
 
 ## Current evidence boundary
 

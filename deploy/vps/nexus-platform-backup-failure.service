@@ -1,0 +1,7 @@
+[Unit]
+Description=Notify on Nexus Platform PostgreSQL backup failure
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/nexus-platform/backup-alert.env
+ExecStart=/usr/local/sbin/nexus-platform-backup-failure-notify

@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${NEXUS_BACKUP_ALERT_TOPIC_ARN:-}" ]; then
+  echo "Backup failure notification is not configured: NEXUS_BACKUP_ALERT_TOPIC_ARN" >&2
+  exit 1
+fi
+
+case "$NEXUS_BACKUP_ALERT_TOPIC_ARN" in
+  arn:aws:sns:*:*:*) ;;
+  *)
+    echo "Backup failure notification requires an AWS SNS topic ARN" >&2
+    exit 1
+    ;;
+esac
+
+if ! command -v aws >/dev/null 2>&1; then
+  echo "Backup failure notification requires the AWS CLI" >&2
+  exit 1
+fi
+
+HOSTNAME_VALUE=$(hostname)
+TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+MESSAGE="Nexus Platform backup service failed on ${HOSTNAME_VALUE} at ${TIMESTAMP}. Review journalctl -u nexus-platform-backup.service."
+aws sns publish \
+  --topic-arn "$NEXUS_BACKUP_ALERT_TOPIC_ARN" \
+  --subject "Nexus Platform backup failure" \
+  --message "$MESSAGE" \
+  --region "${AWS_REGION:-eu-north-1}"

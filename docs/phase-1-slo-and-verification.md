@@ -4,6 +4,10 @@ This document defines the Phase 1 operational targets and live verification
 procedures for the deployed **Digital Registrar** vertical slice (`DW-AMIS-REGISTRAR-01`).
 It pairs with `docs/recovery-runbook.md` and `docs/operator-usage-guide.md`.
 
+For a step-by-step operator procedure with explicit workstation/VPS commands,
+prerequisites, evidence fields, and final sign-off criteria, follow
+[`docs/phase-1-completion-playbook.md`](./phase-1-completion-playbook.md).
+
 > **Evidence rule**: Targets below are initial operational objectives. Live
 > availability, latency, backup timing, and RTO/RPO measurements remain **unverified**
 > until an operator executes the exercises against the target host and records

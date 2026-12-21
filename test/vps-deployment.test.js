@@ -12,7 +12,10 @@ const guide = fs.readFileSync(path.join(profileRoot, 'README.md'), 'utf8');
 const alerts = fs.readFileSync(path.join(profileRoot, 'prometheus-alerts.yml'), 'utf8');
 const backupScript = fs.readFileSync(path.join(profileRoot, 'nexus-platform-backup.sh'), 'utf8');
 const backupService = fs.readFileSync(path.join(profileRoot, 'nexus-platform-backup.service'), 'utf8');
+const backupFailureService = fs.readFileSync(path.join(profileRoot, 'nexus-platform-backup-failure.service'), 'utf8');
+const backupFailureNotify = fs.readFileSync(path.join(profileRoot, 'nexus-platform-backup-failure-notify'), 'utf8');
 const backupTimer = fs.readFileSync(path.join(profileRoot, 'nexus-platform-backup.timer'), 'utf8');
+const cloudwatchAlarms = fs.readFileSync(path.join(profileRoot, 'cloudwatch-alarms.yml'), 'utf8');
 
 test('VPS profile keeps application and PostgreSQL ports private', () => {
   assert.match(compose, /expose:\s*\r?\n\s+- "3000"/);
@@ -40,12 +43,28 @@ test('VPS profile declares an atomic, metadata-bearing backup timer', () => {
   assert.match(backupTimer, /Persistent=true/);
   assert.match(backupService, /Type=oneshot/);
   assert.match(backupService, /nexus-platform-backup\.sh/);
+  assert.match(backupService, /OnFailure=nexus-platform-backup-failure\.service/);
   assert.match(backupScript, /--format=custom/);
   assert.match(backupScript, /nexus_schema_migrations/);
   assert.match(backupScript, /sha256sum/);
   assert.match(backupScript, /mv "\$TEMP_BACKUP" "\$BACKUP_PATH"/);
   assert.match(backupScript, /chmod 600 "\$BACKUP_PATH" "\$METADATA_PATH"/);
   assert.doesNotMatch(backupScript, /(?:echo|printf).*POSTGRES_PASSWORD/);
+});
+
+test('VPS profile declares backup failure notification and CloudWatch alarm configuration', () => {
+  assert.match(backupFailureService, /Type=oneshot/);
+  assert.match(backupFailureService, /backup-alert\.env/);
+  assert.match(backupFailureService, /nexus-platform-backup-failure-notify/);
+  assert.match(backupFailureNotify, /NEXUS_BACKUP_ALERT_TOPIC_ARN/);
+  assert.match(backupFailureNotify, /aws sns publish/);
+  assert.match(cloudwatchAlarms, /AWS::SNS::Topic/);
+  assert.match(cloudwatchAlarms, /AWS::SNS::Subscription/);
+  assert.match(cloudwatchAlarms, /NotificationEmail/);
+  assert.match(cloudwatchAlarms, /MetricName: StatusCheckFailed/);
+  assert.match(cloudwatchAlarms, /MetricName: CPUUtilization/);
+  assert.match(cloudwatchAlarms, /AWS::CloudWatch::Alarm/);
+  assert.match(backupFailureNotify, /arn:aws:sns/);
 });
 
 test('VPS guide requires private ports, TLS, backups, and recovery evidence', () => {

@@ -128,6 +128,8 @@ Latest VPS backup-artifact verification (2026-12-17): added `scripts/verify-back
 
 Latest validation after backup-artifact and log-hygiene slices (2026-12-17): `npm run check`, `npm test` (218/218), `npm run validate:contract`, `npm run verify:vps`, `npm run certify:amis`, `npm run release:check`, and `npm audit --audit-level=high` pass. The audit still reports the previously known moderate `fast-uri` advisory and no high/critical findings.
 
+Latest live Phase 1 verification (2026-12-21): audit authorization, restart recovery, timer-fired backup, and isolated restore passed against the AWS reference VPS; the sanitized record is in `docs/Phase-1-verification-sign-off.md`. Phase 1 remains conditional because CloudWatch alarms/host telemetry and automated backup-failure notification were not provisioned or exercised.
+
 Latest HTTP log-hygiene verification (2026-12-17): request completion logs now retain only the normalized URL pathname, excluding query strings that could contain tokens or PII; focused regression coverage is included in the runtime suite. Response routing and request/trace header behavior are unchanged.
 
 ## Repository Boundary

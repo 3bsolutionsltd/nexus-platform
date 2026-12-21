@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Minimal Nexus Platform EC2 operational alarms
+
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+    Description: Reference Nexus Platform EC2 instance
+  AlarmTopicName:
+    Type: String
+    Default: nexus-platform-alerts
+    AllowedPattern: '^[a-zA-Z0-9_-]{1,256}$'
+  NotificationEmail:
+    Type: String
+    Default: ''
+    Description: Optional email subscription; confirmation is required after deployment
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+
+Conditions:
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+
+Resources:
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Ref AlarmTopicName
+      Tags:
+        - Key: Service
+          Value: nexus-platform
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      Endpoint: !Ref NotificationEmail
+      Protocol: email
+      TopicArn: !Ref AlertTopic
+
+  InstanceStatusCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Nexus Platform EC2 status check failed
+      AlarmActions:
+        - !Ref AlertTopic
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref InstanceId
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 0
+      TreatMissingData: breaching
+
+  InstanceCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Nexus Platform EC2 CPU exceeds 80 percent
+      AlarmActions:
+        - !Ref AlertTopic
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref InstanceId
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: 80
+      TreatMissingData: notBreaching
+
+Outputs:
+  AlertTopicArn:
+    Value: !Ref AlertTopic
+  AlertEmailSubscriptionStatus:
+    Value: !If [HasNotificationEmail, 'Confirmation required by recipient', 'No email subscription requested']
+  InstanceStatusCheckAlarmName:
+    Value: !Ref InstanceStatusCheckAlarm
+  InstanceCpuAlarmName:
+    Value: !Ref InstanceCpuAlarm

@@ -2,6 +2,7 @@
 Description=Nexus Platform PostgreSQL backup
 Requires=docker.service
 After=docker.service nexus-platform.service
+OnFailure=nexus-platform-backup-failure.service
 
 [Service]
 Type=oneshot

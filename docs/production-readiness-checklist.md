@@ -137,7 +137,7 @@ This checklist tracks verified runtime capability separately from remaining plat
 - [x] Prepare a VPS deployment profile with production Compose, private application/PostgreSQL ports, Caddy TLS termination, migration-gated startup, systemd supervision, and an offline verifier plus focused tests.
 - [x] Deploy the VPS profile and verify DNS/TLS, firewall/private-port rules, authenticated application behavior, and migration-gated startup on the AWS `eu-north-1` reference VPS.
 - [x] Verify Caddy/systemd supervision, private application/PostgreSQL ports, S3 backup upload, isolated PostgreSQL restore, daily backup scheduling, and Session Manager administration on the reference VPS.
-- [ ] Verify restart recovery, resource monitoring, timer-fired backup evidence, and measured recovery-time/data-loss objectives; offline coverage now enforces container restart policies, application resource bounds, memory/filesystem alert rules, a persistent metadata-bearing backup timer, and dump/metadata SHA-256 verification, but live execution and restore evidence remain pending.
+- [ ] Verify restart recovery, resource monitoring, timer-fired backup evidence, and measured recovery-time/data-loss objectives; live audit, restart, timer-fired backup, and isolated restore evidence now pass in `docs/Phase-1-verification-sign-off.md`, but live CloudWatch alarms/host telemetry and backup-failure notification remain pending.
 - [x] Prevent HTTP completion logs from recording query strings; logs retain only normalized pathnames, while deployed retention, access control, and broader PII-redaction evidence remain open.
 - [x] Provide recovery runbook, validate CycloneDX SBOM generation for `nexus-platform` `0.1.0` (CycloneDX 1.5, 31 components), AMIS certification, and release gate.
 - [ ] Verify multi-instance operation, distributed ownership, ingress, and failure recovery on the approved VPS topology.
@@ -187,7 +187,7 @@ This checklist tracks verified runtime capability separately from remaining plat
 ## Current Next Slice
 
 - [x] Complete the first live AWS VPS smoke, authenticated Digital Registrar dispatch, encrypted off-host backup, isolated restore, and Session Manager access checks.
-- [ ] Verify the scheduled backup after a timer-fired run and add restart/resource monitoring evidence.
+- [ ] Verify the scheduled backup after a timer-fired run and add restart/resource monitoring evidence; timer-fired backup, restart recovery, and isolated restore are recorded as passing in the conditional sign-off, while Step 6 monitoring remains open.
 - [ ] Add and live-test the `nexus:execution:read` audit permission, then prioritize monitoring/alerting and institution-managed authorization.
 - [x] Harden production `nexus:execution:read` authorization (`authorizeExecutionRead` requiring verified `tenant_id` claim before execution lookup), add the `verify:live-audit` smoke/isolation CLI, Prometheus alert baseline (`deploy/vps/prometheus-alerts.yml`), and Phase 1 SLO/verification runbook (`docs/phase-1-slo-and-verification.md`), verified across 206 passing runtime tests.
-- [ ] Run `npm run verify:live-audit` against the live AWS/VPS deployment with Cognito dispatch and audit-read tokens, verify app/PostgreSQL restart recovery and timer-fired backups, and record observed RTO/RPO and alerting evidence.
+- [ ] Complete conditional Phase 1 sign-off by provisioning live CloudWatch alarms/host telemetry, verifying backup-failure notifications, and recording the final approver decision; audit, restart, timer backup, and restore evidence are recorded in `docs/Phase-1-verification-sign-off.md`.
