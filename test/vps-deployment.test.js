@@ -25,7 +25,7 @@ test('VPS profile keeps application and PostgreSQL ports private', () => {
 });
 
 test('VPS profile gates application startup on migrations and readiness', () => {
-  assert.match(compose, /npm run db:migrate && node src\/server\.js/);
+  assert.match(compose, /node scripts\/migrate\.js && node src\/server\.js/);
   assert.match(compose, /fetch\('http:\/\/127\.0\.0\.1:3000\/ready'\)/);
   assert.match(compose, /depends_on:\s*\r?\n\s+app:\s*\r?\n\s+condition: service_healthy/);
 });

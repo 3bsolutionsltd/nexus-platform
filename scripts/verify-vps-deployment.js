@@ -12,7 +12,7 @@ const exampleEnv = fs.readFileSync(path.join(profileRoot, '.env.example'), 'utf8
 const requiredEntries = [
   ['private application network', /expose:\s*\r?\n\s+- "3000"/],
   ['private database network', /expose:\s*\r?\n\s+- "5432"/],
-  ['migration gate', /npm run db:migrate && node src\/server\.js/],
+  ['migration gate', /node scripts\/migrate\.js && node src\/server\.js/],
   ['read-only application root', /read_only: true/],
   ['dropped capabilities', /cap_drop:\s*\r?\n\s+- ALL/],
   ['application readiness probe', /fetch\('http:\/\/127\.0\.0\.1:3000\/ready'\)/],
