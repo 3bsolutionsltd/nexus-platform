@@ -11,7 +11,7 @@ The Canon is the contract and governance source of truth. `nexus-platform` is th
 - Use Docker Compose with disposable PostgreSQL state and pinned Canon `1.3.0` for daily development and local integration testing.
 - Use the AWS Linux VPS as the current reference deployment target. The `deploy/vps/` profile uses Docker Compose, private application/PostgreSQL networking, Caddy TLS termination, a migration-gated application start, and systemd supervision.
 - The reference VPS in `eu-north-1` now has verified DNS/TLS, private-port rules, Cognito-authenticated Digital Registrar dispatch, PostgreSQL persistence, S3 backup/isolated restore, daily backup scheduling, and Session Manager administration.
-- Restart recovery, resource monitoring, timer-fired backup evidence, measured RTO/RPO, multi-instance failover, and external authorization-provider operations remain open.
+- Restart recovery, timer-fired backup evidence, measured RTO/RPO, and CloudWatch alarm delivery are verified on the reference VPS; host-level telemetry remains an accepted Phase 1 exception. Multi-instance failover and external authorization-provider operations remain open.
 - The existing Google Cloud and Azure profiles remain historical preparation artifacts and are not the active deployment path.
 
 ## Execution Workflow
@@ -101,13 +101,13 @@ The local PostgreSQL integration check is green: migrations `001` through `016` 
 
 ## Remaining Production Work
 
-### Current phase decision (2026-12-17)
+### Current phase decision (2026-12-22)
 
-Phase 1 remains the active execution gate. Phase 2's local governance implementation is complete through migrations `020`–`031`, but its deployed and managed-provider evidence is not complete. Phase 3 is contract-blocked because no Canon organization-administration HTTP contracts have been released. Phase 4 has local four-sector worker certification only; Phases 5 and 6 remain limited to preparation and local hardening.
+Phase 1 is approved with the documented host-telemetry exception. Phase 2's local governance implementation is complete through migrations `020`–`031`, and those migrations are now applied on the reference VPS with the `nexus-platform:phase2-4897d10` image healthy; deployed tenant-isolation, provider-availability, and live governance evidence remain open. Phase 3 is contract-blocked because no Canon organization-administration HTTP contracts have been released. Phase 4 has local four-sector worker certification only; Phases 5 and 6 remain limited to preparation and local hardening.
 
-Do not begin another overlapping local authorization or backup implementation slice until the approved Session Manager path is used to execute the remaining Phase 1 live checks. Historical verification notes below are retained for traceability; the authoritative current status is the phase snapshot in `docs/next-session-handoff.md`.
+Do not begin public organization-administration APIs until Canon releases the required contracts. Historical verification notes below are retained for traceability; the authoritative current status is the phase snapshot in `docs/next-session-handoff.md`.
 
-Live Phase 1 evidence recorded on 2026-12-21 now passes audit authorization, restart recovery, timer-fired backup, and isolated restore. The remaining conditional gate is live CloudWatch alarms/host telemetry plus automated backup-failure notification; the sanitized evidence record is `docs/Phase-1-verification-sign-off.md`.
+Live Phase 1 evidence recorded on 2026-12-22 passes audit authorization, restart recovery, timer-fired backup, isolated restore, CloudWatch alarm firing/resolution, backup-failure notification, Caddy validation, and health/readiness checks. The remaining accepted exception is host-level CloudWatch agent telemetry; the signed evidence record is `docs/Phase-1-verification-sign-off.md`.
 
 Latest same-instance idempotency verification (2026-11-02): concurrent dispatches with the same tenant-scoped key now share one in-flight execution and return one replay response; the key remains independent across tenants and is released after a rejected dispatch. Focused idempotency tests pass 3/3 and the full runtime suite passes 181/181; `npm run check`, AMIS certification, and release validation pass. `npm run test:postgres` reports 23 tests skipped because `DATABASE_URL` is unset, and no migration was required. `npm audit --audit-level=high` exits successfully with one moderate `fast-uri` advisory. Coalescing is process-local; cross-instance idempotency still requires a durable atomic claim and multi-instance validation.
 

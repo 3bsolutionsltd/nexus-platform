@@ -38,8 +38,8 @@ The historical verification notes below are retained for traceability. This sect
 
 | Phase | Current status | Remaining gate |
 | --- | --- | --- |
-| Phase 1 — Operational Registrar | Locally hardened and deployed; live closure incomplete | Run live audit-reader verification, restart recovery, timer-fired backup/restore, monitoring, and measured RTO/RPO checks |
-| Phase 2 — Organization Governance | Local implementation complete through migrations `020`–`031`; disposable PostgreSQL validation passes `29/29` | Obtain deployed migration, provider-availability, monitoring, and live tenant-isolation evidence |
+| Phase 1 — Operational Registrar | Approved with the documented host-telemetry exception | Revisit host-level telemetry before expanding beyond the reference VPS |
+| Phase 2 — Organization Governance | Local implementation complete through migrations `020`–`031`; deployed on the reference VPS and healthy | Obtain live tenant-isolation, governance-operation, provider-availability, and deployed monitoring evidence |
 | Phase 3 — Organization Portal | Not started | Define and release Canon administration contracts before adding public APIs or UI |
 | Phase 4 — Worker Platform | Local four-sector reference workers certified | Validate distributed dispatch, sandboxing, capacity, and production deployment |
 | Phase 5 — Multi-Instance Resilience | Preparation only | Add replicas, managed PostgreSQL HA/PITR, ingress, distributed ownership, and failover evidence |
